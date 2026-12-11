@@ -1,0 +1,25 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: order-service
+
+  threads:
+    virtual:
+      enabled: true
+
+  spring:
+    datasource:
+      url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/communication_db}
+      username: ${SPRING_DATASOURCE_USERNAME:tmf_user}
+      password: ${SPRING_DATASOURCE_PASSWORD:tmf_password}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration

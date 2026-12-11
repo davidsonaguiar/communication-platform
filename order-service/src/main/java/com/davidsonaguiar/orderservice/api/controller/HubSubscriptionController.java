@@ -1,0 +1,57 @@
+package com.davidsonaguiar.orderservice.api.controller;
+
+import com.davidsonaguiar.common.tmf681.dto.EventSubscriptionRequest;
+import com.davidsonaguiar.common.tmf681.dto.EventSubscriptionResponse;
+import com.davidsonaguiar.orderservice.api.exception.ResourceNotFoundException;
+import com.davidsonaguiar.orderservice.domain.entity.EventSubscriptionEntity;
+import com.davidsonaguiar.orderservice.domain.repository.EventSubscriptionRepository;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.net.URI;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/tmf-api/communicationManagement/v4/hub")
+@RequiredArgsConstructor
+public class HubSubscriptionController {
+
+    private final EventSubscriptionRepository subscriptionRepository;
+
+    @PostMapping
+    public ResponseEntity<EventSubscriptionResponse> registerListener(
+            @Valid @RequestBody EventSubscriptionRequest request) {
+
+        UUID id = UUID.randomUUID();
+        EventSubscriptionEntity entity = EventSubscriptionEntity.builder()
+                .id(id)
+                .callback(request.callback())
+                .query(request.query())
+                .active(true)
+                .createdAt(OffsetDateTime.now(ZoneOffset.UTC))
+                .build();
+
+        subscriptionRepository.save(entity);
+
+        EventSubscriptionResponse response = new EventSubscriptionResponse(
+                entity.getId(), entity.getCallback(), entity.getQuery()
+        );
+
+        return ResponseEntity
+                .created(URI.create("/tmf-api/communicationManagement/v4/hub/" + id))
+                .body(response);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> unregisterListener(@PathVariable UUID id) {
+        if (!subscriptionRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Subscription não encontrada: " + id);
+        }
+        subscriptionRepository.deleteById(id);
+        return ResponseEntity.noContent().build();
+    }
+}

@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: notification-service
+
+  main:
+    keep-alive: true
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/communication_db}
+    username: ${SPRING_DATASOURCE_USERNAME:tmf_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:tmf_password}
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+
+  mail:
+    host: ${SPRING_MAIL_HOST:localhost}
+    port: ${SPRING_MAIL_PORT:1025}
+
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      acks: all
+      properties:
+        spring.json.add.type.headers: false
+    consumer:
+      group-id: notification-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+      properties:
+        spring.json.trusted.packages: "com.davidsonaguiar.common.*"
+        spring.json.value.default.type: "com.davidsonaguiar.common.tmf681.event.CommunicationDispatchEvent"
+        spring.json.use.type.headers: false
+
+app:
+  kafka:
+    topic: tmf681.communication.dispatch
+    dlt-topic: tmf681.communication.dispatch.DLT

@@ -1,0 +1,79 @@
+{
+    "version": "4.0",
+    "proxyGroups": [
+        {
+            "id": "4053772b-8aff-4cc1-98de-8673736509be",
+            "name": "webgkk",
+            "protocol": "HTTP",
+            "port": 8889,
+            "httpsEnabled": false,
+            "httpsKeystorePath": "",
+            "httpsKeystorePassword": "",
+            "routes": [
+                {
+                    "id": "32fa8e53-ed49-4f87-a7c1-a207f33e0162",
+                    "name": "API",
+                    "pathPrefix": "/api",
+                    "targetType": "PROXY",
+                    "targetBaseUrl": "http://localhost:8080",
+                    "staticRoot": "",
+                    "stripPrefix": true,
+                    "rewriteTargetPath": "",
+                    "spaFallbackPath": "",
+                    "spaFallback": false,
+                    "requestHeaders": [],
+                    "responseHeaders": [],
+                    "enableMock": true,
+                    "mockApis": []
+                }
+            ],
+            "stripPrefix": true,
+            "globalCookie": "",
+            "enabled": true,
+            "wsBaseUrl": null,
+            "wsInterceptPrefix": null,
+            "wsManualPush": true,
+            "wsPushRules": [],
+            "wssEnabled": false,
+            "wssKeystorePath": null,
+            "wssKeystorePassword": null
+        },
+        {
+            "id": "e8b13ced-482e-422e-a841-5bf764be69cd",
+            "name": "Group 2",
+            "protocol": "HTTP",
+            "port": 8889,
+            "httpsEnabled": false,
+            "httpsKeystorePath": "",
+            "httpsKeystorePassword": "",
+            "routes": [
+                {
+                    "id": "2231243f-3e65-4293-9371-aea12df1d8c4",
+                    "name": "API",
+                    "pathPrefix": "/api",
+                    "targetType": "PROXY",
+                    "targetBaseUrl": "http://localhost:8080",
+                    "staticRoot": "",
+                    "stripPrefix": true,
+                    "rewriteTargetPath": "",
+                    "spaFallbackPath": "",
+                    "spaFallback": false,
+                    "requestHeaders": [],
+                    "responseHeaders": [],
+                    "enableMock": true,
+                    "mockApis": []
+                }
+            ],
+            "stripPrefix": true,
+            "globalCookie": "",
+            "enabled": true,
+            "wsBaseUrl": null,
+            "wsInterceptPrefix": null,
+            "wsManualPush": true,
+            "wsPushRules": [],
+            "wssEnabled": false,
+            "wssKeystorePath": null,
+            "wssKeystorePassword": null
+        }
+    ]
+}
