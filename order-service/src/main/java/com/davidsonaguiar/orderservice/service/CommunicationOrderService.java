@@ -4,22 +4,30 @@ import com.davidsonaguiar.common.tmf681.dto.CommunicationMessagePatchRequest;
 import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageRequest;
 import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageResponse;
 import com.davidsonaguiar.common.tmf681.enums.CommunicationState;
+import com.davidsonaguiar.common.tmf681.enums.MessageType;
 import com.davidsonaguiar.common.tmf681.event.CommunicationDispatchEvent;
 import com.davidsonaguiar.orderservice.api.exception.ResourceNotFoundException;
 import com.davidsonaguiar.orderservice.domain.entity.CommunicationMessageEntity;
 import com.davidsonaguiar.orderservice.domain.entity.OutboxEventEntity;
 import com.davidsonaguiar.orderservice.domain.enums.OutboxStatus;
 import com.davidsonaguiar.orderservice.domain.repository.CommunicationMessageRepository;
+import com.davidsonaguiar.orderservice.domain.repository.OffsetBasedPageRequest;
 import com.davidsonaguiar.orderservice.domain.repository.OutboxEventRepository;
 import com.davidsonaguiar.orderservice.validation.ChannelValidator;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -185,18 +193,35 @@ public class CommunicationOrderService {
     }
 
     @Transactional(readOnly = true)
-    public List<CommunicationMessageResponse> listMessages(CommunicationState state, int offset, int limit) {
+    public Page<CommunicationMessageResponse> searchMessages(
+            CommunicationState state,
+            MessageType messageType,
+            String priority,
+            int offset,
+            int limit) {
+
         int safeLimit = Math.clamp(limit, 1, 100);
-        int page = Math.max(offset, 0) / safeLimit;
-        PageRequest pageable = PageRequest.of(page, safeLimit);
+        long safeOffset = Math.max(offset, 0);
+        Pageable pageable = new OffsetBasedPageRequest(safeOffset, safeLimit, Sort.by(Sort.Direction.DESC, "createdAt"));
 
-        List<CommunicationMessageEntity> entities = (state != null)
-                ? messageRepository.findByStateOrderByCreatedAtDesc(state, pageable)
-                : messageRepository.findAllByOrderByCreatedAtDesc(pageable);
+        Specification<CommunicationMessageEntity> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
 
-        return entities.stream()
-                .map(this::toResponse)
-                .toList();
+            if (state != null) {
+                predicates.add(cb.equal(root.get("state"), state));
+            }
+            if (messageType != null) {
+                predicates.add(cb.equal(root.get("messageType"), messageType));
+            }
+            if (StringUtils.hasText(priority)) {
+                predicates.add(cb.equal(root.get("priority"), priority));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+
+        return messageRepository.findAll(spec, pageable)
+                .map(this::toResponse);
     }
 
     private CommunicationMessageResponse toResponse(CommunicationMessageEntity entity) {
