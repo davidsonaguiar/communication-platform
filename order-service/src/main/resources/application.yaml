@@ -9,11 +9,10 @@ spring:
     virtual:
       enabled: true
 
-  spring:
-    datasource:
-      url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/communication_db}
-      username: ${SPRING_DATASOURCE_USERNAME:tmf_user}
-      password: ${SPRING_DATASOURCE_PASSWORD:tmf_password}
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/communication_db}
+    username: ${SPRING_DATASOURCE_USERNAME:tmf_user}
+    password: ${SPRING_DATASOURCE_PASSWORD:tmf_password}
 
   jpa:
     hibernate:

@@ -11,12 +11,12 @@ import java.util.UUID;
 public interface OutboxEventRepository extends JpaRepository<OutboxEventEntity, UUID> {
 
     @Query(value = """
-            SELECT *
-            FROM outbox_events
-            WHERE status = 'PENDING'
-            ORDER BY created_at ASC
-            LIMIT :batchSize
-            FOR UPDATE SKIP LOCKED
-            """, nativeQuery = true)
+        SELECT * FROM outbox_events
+         WHERE status = 'PENDING'
+           AND available_at <= NOW()
+         ORDER BY available_at ASC, created_at ASC
+         LIMIT :batchSize
+         FOR UPDATE SKIP LOCKED
+        """, nativeQuery = true)
     List<OutboxEventEntity> findPendingEventsForUpdate(@Param("batchSize") int batchSize);
 }

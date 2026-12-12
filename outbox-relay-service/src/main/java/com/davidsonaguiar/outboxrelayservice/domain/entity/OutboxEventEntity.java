@@ -39,6 +39,9 @@ public class OutboxEventEntity {
     @Column(nullable = false, length = 20)
     private OutboxStatus status;
 
+    @Column(name = "available_at", nullable = false)
+    private OffsetDateTime availableAt;
+
     @Column(name = "retry_count", nullable = false)
     private int retryCount;
 

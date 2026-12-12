@@ -1,11 +1,13 @@
 package com.davidsonaguiar.orderservice.api.controller;
 
+import com.davidsonaguiar.common.tmf681.dto.CommunicationMessagePatchRequest;
 import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageRequest;
 import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageResponse;
 import com.davidsonaguiar.common.tmf681.enums.CommunicationState;
 import com.davidsonaguiar.orderservice.service.CommunicationOrderService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -43,5 +45,16 @@ public class CommunicationMessageController {
             @RequestParam(defaultValue = "20") int limit) {
 
         return ResponseEntity.ok(orderService.listMessages(state, offset, limit));
+    }
+
+    @PatchMapping(
+            value = "/{id}",
+            consumes = {"application/merge-patch+json", MediaType.APPLICATION_JSON_VALUE},
+            produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<CommunicationMessageResponse> patchCommunicationMessage(
+            @PathVariable UUID id,
+            @RequestBody CommunicationMessagePatchRequest patchRequest) {
+        return ResponseEntity.ok(orderService.patchMessage(id, patchRequest));
     }
 }

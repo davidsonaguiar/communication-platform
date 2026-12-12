@@ -1,5 +1,6 @@
 package com.davidsonaguiar.orderservice.service;
 
+import com.davidsonaguiar.common.tmf681.dto.CommunicationMessagePatchRequest;
 import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageRequest;
 import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageResponse;
 import com.davidsonaguiar.common.tmf681.enums.CommunicationState;
@@ -45,6 +46,9 @@ public class CommunicationOrderService {
 
         UUID messageId = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime effectiveSendTime = (request.scheduledSendTime() != null && request.scheduledSendTime().isAfter(now))
+                ? request.scheduledSendTime()
+                : now;
 
         CommunicationMessageEntity messageEntity = CommunicationMessageEntity.builder()
                 .id(messageId)
@@ -87,6 +91,7 @@ public class CommunicationOrderService {
                 .eventType("CommunicationMessageCreateEvent")
                 .payload(dispatchEvent)
                 .status(OutboxStatus.PENDING)
+                .availableAt(effectiveSendTime)
                 .retryCount(0)
                 .createdAt(now)
                 .build();
@@ -94,6 +99,80 @@ public class CommunicationOrderService {
         outboxRepository.save(outboxEntity);
 
         return toResponse(messageEntity);
+    }
+
+    @Transactional
+    public CommunicationMessageResponse patchMessage(UUID id, CommunicationMessagePatchRequest patch) {
+        CommunicationMessageEntity entity = messageRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "CommunicationMessage não encontrado para o id: " + id
+                ));
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        if (patch.state() == CommunicationState.CANCELLED) {
+            if (entity.getState() != CommunicationState.INITIAL) {
+                throw new IllegalStateException(
+                        "Não é possível cancelar uma mensagem no estado atual: " + entity.getState().getValue()
+                );
+            }
+
+            int updatedOutbox = outboxRepository.cancelPendingByAggregateId(id, OutboxStatus.CANCELLED);
+            if (updatedOutbox == 0) {
+                throw new IllegalStateException("O evento já foi capturado para envio e não pode mais ser cancelado.");
+            }
+
+            entity.setState(CommunicationState.CANCELLED);
+            entity.setUpdatedAt(now);
+            messageRepository.save(entity);
+
+            UUID cancelEventId = UUID.randomUUID();
+            CommunicationDispatchEvent cancelEvent = new CommunicationDispatchEvent(
+                    cancelEventId,
+                    entity.getId(),
+                    entity.getMessageType(),
+                    entity.getSubject(),
+                    entity.getContent(),
+                    entity.getSender(),
+                    entity.getReceivers(),
+                    entity.getCharacteristics(),
+                    now
+            );
+
+            outboxRepository.save(OutboxEventEntity.builder()
+                    .id(cancelEventId)
+                    .aggregateType("CommunicationMessage")
+                    .aggregateId(entity.getId())
+                    .eventType("CommunicationMessageStateChangeEvent")
+                    .payload(cancelEvent)
+                    .status(OutboxStatus.PENDING)
+                    .availableAt(now)
+                    .retryCount(0)
+                    .createdAt(now)
+                    .build());
+
+            return toResponse(entity);
+        }
+
+        if (patch.scheduledSendTime() != null) {
+            if (entity.getState() != CommunicationState.INITIAL) {
+                throw new IllegalStateException("Só é possível reagendar mensagens no estado 'initial'.");
+            }
+            OffsetDateTime newAvailableAt = patch.scheduledSendTime().isAfter(now) ? patch.scheduledSendTime() : now;
+            int rescheduled = outboxRepository.reschedulePendingByAggregateId(id, newAvailableAt);
+            if (rescheduled == 0) {
+                throw new IllegalStateException("O evento já foi capturado para envio e não pode mais ser reagendado.");
+            }
+            entity.setScheduledSendTime(patch.scheduledSendTime());
+            entity.setUpdatedAt(now);
+        }
+
+        if (StringUtils.hasText(patch.description())) {
+            entity.setDescription(patch.description());
+            entity.setUpdatedAt(now);
+        }
+
+        return toResponse(messageRepository.save(entity));
     }
 
     @Transactional(readOnly = true)

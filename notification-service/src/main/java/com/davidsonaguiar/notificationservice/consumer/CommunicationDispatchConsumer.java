@@ -69,8 +69,14 @@ public class CommunicationDispatchConsumer {
                 .orElseThrow(() -> new IllegalStateException(
                         "CommunicationMessage não encontrada no banco: " + event.communicationMessageId()));
 
-        if (message.getState() == CommunicationState.COMPLETED) {
-            log.warn("Mensagem {} já processada (state=COMPLETED). Ignorando duplicata.", message.getId());
+        if (message.getState() == CommunicationState.COMPLETED || message.getState() == CommunicationState.FAILED) {
+            log.warn("Mensagem {} já finalizada (state={}). Ignorando duplicata.", message.getId(), message.getState());
+            return;
+        }
+
+        if (message.getState() == CommunicationState.CANCELLED) {
+            log.info("Mensagem {} foi cancelada (state=CANCELLED). Disparando webhook e encerrando.", message.getId());
+            webhookNotificationService.notifyStateChange(toResponse(message, event));
             return;
         }
 
