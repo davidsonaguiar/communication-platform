@@ -7,6 +7,8 @@ import com.davidsonaguiar.common.tmf681.enums.CommunicationState;
 import com.davidsonaguiar.common.tmf681.enums.MessageType;
 import com.davidsonaguiar.orderservice.api.filter.TmfFieldSelector;
 import com.davidsonaguiar.orderservice.service.CommunicationOrderService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -21,11 +23,16 @@ import java.util.UUID;
 @RestController
 @RequestMapping(CommunicationOrderService.BASE_PATH)
 @RequiredArgsConstructor
+@Tag(name = "CommunicationMessage", description = "Ciclo de vida, agendamento, cancelamento e consulta de mensagens TMF681")
 public class CommunicationMessageController {
 
     private final CommunicationOrderService orderService;
     private final TmfFieldSelector fieldSelector;
 
+    @Operation(
+            summary = "Criar solicitação de comunicação",
+            description = "Persiste a mensagem em state='initial' e grava os eventos no Outbox. Aceita agendamento futuro via scheduledSendTime e anexos Base64/URL."
+    )
     @PostMapping
     public ResponseEntity<CommunicationMessageResponse> createCommunicationMessage(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
@@ -37,6 +44,10 @@ public class CommunicationMessageController {
                 .body(response);
     }
 
+    @Operation(
+            summary = "Listar mensagens com paginação e filtros TMF681",
+            description = "Suporta filtros por state, messageType e priority, seleção de campos (?fields=id,state,sendTime) e retorna X-Total-Count e X-Result-Count."
+    )
     @GetMapping
     public ResponseEntity<Object> listCommunicationMessages(
             @RequestParam(required = false) CommunicationState state,
@@ -59,6 +70,11 @@ public class CommunicationMessageController {
                 .body(body);
     }
 
+
+    @Operation(
+            summary = "Consultar mensagem por ID",
+            description = "Retorna a mensagem TMF681 correspondente ao ID informado. Suporta seleção de campos (?fields=id,state,sendTime)."
+    )
     @GetMapping("/{id}")
     public ResponseEntity<Object> getCommunicationMessageById(
             @PathVariable UUID id,
@@ -68,6 +84,10 @@ public class CommunicationMessageController {
         return ResponseEntity.ok(fieldSelector.applyFields(response, fields));
     }
 
+    @Operation(
+            summary = "Cancelar ou reagendar mensagem (JSON Merge Patch)",
+            description = "Permite alterar state para 'cancelled' ou atualizar scheduledSendTime enquanto a mensagem ainda estiver em 'initial'."
+    )
     @PatchMapping(
             value = "/{id}",
             consumes = {"application/merge-patch+json", MediaType.APPLICATION_JSON_VALUE},
@@ -79,6 +99,10 @@ public class CommunicationMessageController {
         return ResponseEntity.ok(orderService.patchMessage(id, patchRequest));
     }
 
+    @Operation(
+            summary = "Excluir mensagem finalizada",
+            description = "Remove mensagens em estado 'completed', 'failed' ou 'cancelled' e dispara CommunicationMessageDeleteEvent no /hub."
+    )
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteCommunicationMessage(@PathVariable UUID id) {
         orderService.deleteMessage(id);
