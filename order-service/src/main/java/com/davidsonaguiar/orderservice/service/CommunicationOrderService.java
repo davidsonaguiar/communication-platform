@@ -17,7 +17,6 @@ import com.davidsonaguiar.orderservice.validation.ChannelValidator;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -72,6 +71,7 @@ public class CommunicationOrderService {
                 .sender(request.sender())
                 .receivers(request.receiver())
                 .characteristics(request.characteristic())
+                .attachments(request.attachment())
                 .atType(request.atType() != null ? request.atType() : "CommunicationMessage")
                 .createdAt(now)
                 .updatedAt(now)
@@ -79,33 +79,39 @@ public class CommunicationOrderService {
 
         messageRepository.save(messageEntity);
 
-        UUID eventId = UUID.randomUUID();
-        CommunicationDispatchEvent dispatchEvent = new CommunicationDispatchEvent(
-                eventId,
-                messageId,
-                request.messageType(),
-                request.subject(),
-                request.content(),
-                request.sender(),
-                request.receiver(),
-                request.characteristic(),
-                request.attachment(),
-                now
+        // 1. Evento imediato de criação no ciclo de vida TMF681 (/hub)
+        UUID createEventId = UUID.randomUUID();
+        CommunicationDispatchEvent createEvent = buildEvent(
+                createEventId, "CommunicationMessageCreateEvent", messageEntity, now
         );
-
-        OutboxEventEntity outboxEntity = OutboxEventEntity.builder()
-                .id(eventId)
+        outboxRepository.save(OutboxEventEntity.builder()
+                .id(createEventId)
                 .aggregateType("CommunicationMessage")
                 .aggregateId(messageId)
                 .eventType("CommunicationMessageCreateEvent")
-                .payload(dispatchEvent)
+                .payload(createEvent)
+                .status(OutboxStatus.PENDING)
+                .availableAt(now)
+                .retryCount(0)
+                .createdAt(now)
+                .build());
+
+        // 2. Comando de despacho real (imediato ou agendado em effectiveSendTime)
+        UUID dispatchEventId = UUID.randomUUID();
+        CommunicationDispatchEvent dispatchCommand = buildEvent(
+                dispatchEventId, "CommunicationDispatchCommand", messageEntity, now
+        );
+        outboxRepository.save(OutboxEventEntity.builder()
+                .id(dispatchEventId)
+                .aggregateType("CommunicationMessage")
+                .aggregateId(messageId)
+                .eventType("CommunicationDispatchCommand")
+                .payload(dispatchCommand)
                 .status(OutboxStatus.PENDING)
                 .availableAt(effectiveSendTime)
                 .retryCount(0)
                 .createdAt(now)
-                .build();
-
-        outboxRepository.save(outboxEntity);
+                .build());
 
         return toResponse(messageEntity);
     }
@@ -136,17 +142,8 @@ public class CommunicationOrderService {
             messageRepository.save(entity);
 
             UUID cancelEventId = UUID.randomUUID();
-            CommunicationDispatchEvent cancelEvent = new CommunicationDispatchEvent(
-                    cancelEventId,
-                    entity.getId(),
-                    entity.getMessageType(),
-                    entity.getSubject(),
-                    entity.getContent(),
-                    entity.getSender(),
-                    entity.getReceivers(),
-                    entity.getCharacteristics(),
-                    entity.getAttachments(),
-                    now
+            CommunicationDispatchEvent cancelEvent = buildEvent(
+                    cancelEventId, "CommunicationMessageStateChangeEvent", entity, now
             );
 
             outboxRepository.save(OutboxEventEntity.builder()
@@ -183,6 +180,41 @@ public class CommunicationOrderService {
         }
 
         return toResponse(messageRepository.save(entity));
+    }
+
+    @Transactional
+    public void deleteMessage(UUID id) {
+        CommunicationMessageEntity entity = messageRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "CommunicationMessage não encontrado para o id: " + id
+                ));
+
+        if (entity.getState() == CommunicationState.INITIAL || entity.getState() == CommunicationState.IN_PROGRESS) {
+            throw new IllegalStateException(
+                    "Não é possível excluir uma mensagem ativa (state=" + entity.getState().getValue()
+                            + "). Cancele-a via PATCH antes de excluir."
+            );
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        UUID deleteEventId = UUID.randomUUID();
+        CommunicationDispatchEvent deleteEvent = buildEvent(
+                deleteEventId, "CommunicationMessageDeleteEvent", entity, now
+        );
+
+        outboxRepository.save(OutboxEventEntity.builder()
+                .id(deleteEventId)
+                .aggregateType("CommunicationMessage")
+                .aggregateId(entity.getId())
+                .eventType("CommunicationMessageDeleteEvent")
+                .payload(deleteEvent)
+                .status(OutboxStatus.PENDING)
+                .availableAt(now)
+                .retryCount(0)
+                .createdAt(now)
+                .build());
+
+        messageRepository.delete(entity);
     }
 
     @Transactional(readOnly = true)
@@ -224,6 +256,26 @@ public class CommunicationOrderService {
 
         return messageRepository.findAll(spec, pageable)
                 .map(this::toResponse);
+    }
+
+    private CommunicationDispatchEvent buildEvent(
+            UUID eventId,
+            String eventType,
+            CommunicationMessageEntity entity,
+            OffsetDateTime occurredAt) {
+        return new CommunicationDispatchEvent(
+                eventId,
+                eventType,
+                entity.getId(),
+                entity.getMessageType(),
+                entity.getSubject(),
+                entity.getContent(),
+                entity.getSender(),
+                entity.getReceivers(),
+                entity.getCharacteristics(),
+                entity.getAttachments(),
+                occurredAt
+        );
     }
 
     private CommunicationMessageResponse toResponse(CommunicationMessageEntity entity) {

@@ -12,6 +12,7 @@ import java.util.UUID;
 
 public record CommunicationDispatchEvent(
         UUID eventId,
+        String eventType,
         UUID communicationMessageId,
         MessageType messageType,
         String subject,

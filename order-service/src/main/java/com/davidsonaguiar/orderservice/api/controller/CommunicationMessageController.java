@@ -78,4 +78,10 @@ public class CommunicationMessageController {
             @RequestBody CommunicationMessagePatchRequest patchRequest) {
         return ResponseEntity.ok(orderService.patchMessage(id, patchRequest));
     }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteCommunicationMessage(@PathVariable UUID id) {
+        orderService.deleteMessage(id);
+        return ResponseEntity.noContent().build();
+    }
 }

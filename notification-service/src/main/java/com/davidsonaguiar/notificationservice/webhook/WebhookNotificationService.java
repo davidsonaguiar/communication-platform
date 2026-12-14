@@ -21,12 +21,18 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class WebhookNotificationService {
 
-    private static final String EVENT_TYPE = "CommunicationMessageStateChangeEvent";
+    public static final String EVENT_CREATE = "CommunicationMessageCreateEvent";
+    public static final String EVENT_STATE_CHANGE = "CommunicationMessageStateChangeEvent";
+    public static final String EVENT_DELETE = "CommunicationMessageDeleteEvent";
 
     private final EventSubscriptionRepository subscriptionRepository;
     private final RestClient restClient = RestClient.create();
 
     public void notifyStateChange(CommunicationMessageResponse messageResponse) {
+        notifyEvent(EVENT_STATE_CHANGE, messageResponse);
+    }
+
+    public void notifyEvent(String eventType, CommunicationMessageResponse messageResponse) {
         List<EventSubscriptionEntity> subscriptions = subscriptionRepository.findByActiveTrue();
         if (subscriptions.isEmpty()) {
             return;
@@ -35,30 +41,41 @@ public class WebhookNotificationService {
         Tmf681StateChangeEvent payload = new Tmf681StateChangeEvent(
                 UUID.randomUUID(),
                 OffsetDateTime.now(ZoneOffset.UTC),
-                EVENT_TYPE,
+                eventType,
                 new Tmf681StateChangeEvent.EventPayload(messageResponse)
         );
 
         for (EventSubscriptionEntity sub : subscriptions) {
-            if (!matchesQuery(sub.getQuery(), messageResponse)) {
+            if (!matchesQuery(sub.getQuery(), eventType, messageResponse)) {
                 continue;
             }
             sendCallback(sub, payload);
         }
     }
 
-    private boolean matchesQuery(String query, CommunicationMessageResponse msg) {
+    private boolean matchesQuery(String query, String eventType, CommunicationMessageResponse msg) {
         if (!StringUtils.hasText(query)) {
             return true;
         }
 
         for (String param : query.split("&")) {
-            if (param.startsWith("state=")) {
-                String expectedState = param.substring("state=".length()).trim();
-                String currentState = msg.state().getValue();
-                // Aceita tanto camelCase ("inProgress") quanto enum ("IN_PROGRESS")
-                return currentState.equalsIgnoreCase(expectedState)
+            String trimmed = param.trim();
+
+            if (trimmed.startsWith("state=")) {
+                String expectedState = trimmed.substring("state=".length()).trim();
+                if (msg.state() == null) {
+                    return false;
+                }
+                boolean matchesState = msg.state().getValue().equalsIgnoreCase(expectedState)
                         || msg.state().name().equalsIgnoreCase(expectedState);
+                if (!matchesState) {
+                    return false;
+                }
+            } else if (trimmed.startsWith("eventType=")) {
+                String expectedEventType = trimmed.substring("eventType=".length()).trim();
+                if (!eventType.equalsIgnoreCase(expectedEventType)) {
+                    return false;
+                }
             }
         }
         return true;
@@ -73,8 +90,8 @@ public class WebhookNotificationService {
                     .retrieve()
                     .toBodilessEntity();
 
-            log.info("[WEBHOOK-HUB] Callback enviado com sucesso | subscriptionId={} | url={} | state={}",
-                    sub.getId(), sub.getCallback(), payload.event().communicationMessage().state());
+            log.info("[WEBHOOK-HUB] Callback enviado com sucesso | subscriptionId={} | eventType={} | url={} | state={}",
+                    sub.getId(), payload.eventType(), sub.getCallback(), payload.event().communicationMessage().state());
 
         } catch (Exception ex) {
             log.warn("[WEBHOOK-HUB] Falha ao entregar callback para {} (subscriptionId={}): {}",

@@ -33,4 +33,15 @@ public class GlobalExceptionHandler {
                 "message", detail
         ));
     }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, Object>> handleIllegalState(IllegalStateException ex) {
+        Map<String, Object> body = Map.of(
+                "code", "409",
+                "reason", "Conflict - Invalid State Transition",
+                "message", ex.getMessage(),
+                "@type", "Error"
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
 }

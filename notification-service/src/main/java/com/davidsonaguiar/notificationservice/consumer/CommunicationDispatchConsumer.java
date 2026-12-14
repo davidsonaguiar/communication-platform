@@ -51,7 +51,6 @@ public class CommunicationDispatchConsumer {
             backOff = @BackOff(delay = 2000, multiplier = 2.0, maxDelay = 10000),
             dltTopicSuffix = ".DLT",
             topicSuffixingStrategy = TopicSuffixingStrategy.SUFFIX_WITH_INDEX_VALUE,
-            autoCreateTopics = "true",
             numPartitions = "3",
             replicationFactor = "1",
             exclude = {IllegalArgumentException.class, UnsupportedOperationException.class}
@@ -62,8 +61,14 @@ public class CommunicationDispatchConsumer {
             CommunicationDispatchEvent event,
             @Header(KafkaHeaders.RECEIVED_TOPIC) String receivedTopic) {
 
-        log.info("Consumindo evento | tópico={} | eventId={} | communicationMessageId={} | canal={}",
-                receivedTopic, event.eventId(), event.communicationMessageId(), event.messageType());
+        log.info("Consumindo evento | tópico={} | eventType={} | eventId={} | communicationMessageId={} | canal={}",
+                receivedTopic, event.eventType(), event.eventId(), event.communicationMessageId(), event.messageType());
+
+        if (WebhookNotificationService.EVENT_CREATE.equals(event.eventType())
+                || WebhookNotificationService.EVENT_DELETE.equals(event.eventType())) {
+            webhookNotificationService.notifyEvent(event.eventType(), toResponseFromEvent(event));
+            return;
+        }
 
         CommunicationMessageEntity message = messageRepository.findById(event.communicationMessageId())
                 .orElseThrow(() -> new IllegalStateException(
@@ -111,6 +116,30 @@ public class CommunicationDispatchConsumer {
                 dltTopic, event.communicationMessageId(), errorMessage);
 
         failureHandler.markAsFailedAndNotify(event);
+    }
+
+    private CommunicationMessageResponse toResponseFromEvent(CommunicationDispatchEvent event) {
+        CommunicationState inferredState = WebhookNotificationService.EVENT_CREATE.equals(event.eventType())
+                ? CommunicationState.INITIAL
+                : CommunicationState.CANCELLED;
+
+        return new CommunicationMessageResponse(
+                event.communicationMessageId(),
+                "/tmf-api/communicationManagement/v4/communicationMessage/" + event.communicationMessageId(),
+                inferredState,
+                null,
+                event.messageType(),
+                null,
+                event.subject(),
+                event.content(),
+                null,
+                null,
+                event.sender(),
+                event.receivers(),
+                event.characteristics(),
+                event.attachments(),
+                "CommunicationMessage"
+        );
     }
 
     private CommunicationMessageResponse toResponse(
