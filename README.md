@@ -1,155 +1,329 @@
-# TMF681 Communication Management Platform
+# TMF681 Communication Platform
 
-Plataforma distribuída e resiliente para gerenciamento e disparo assíncrono de comunicações (E-mail e SMS), construída em **Java 25+ / Spring Boot 4.2** seguindo a especificação aberta **TMForum TMF681 (Communication Management API v4)**.
+Plataforma distribuida em Java/Spring para criar, agendar, despachar e acompanhar comunicacoes conforme a especificacao TM Forum TMF681 (Communication Management).
 
----
+O projeto separa a API e a escrita no banco do processamento assincrono com Kafka. Isso permite:
 
-## Visão Geral da Arquitetura
+- escrita atomica entre a mensagem e o evento transactional outbox;
+- entrega confiavel de eventos ao Kafka;
+- retries nao bloqueantes e mensagem final em DLT;
+- despachos independentes por canal;
+- idempotencia na criacao de mensagens;
+- notificacoes de mudanca de estado por webhooks;
+- escalonamento horizontal do relay com PostgreSQL `FOR UPDATE SKIP LOCKED`.
 
-O sistema separa a ingestão síncrona da API REST do despacho assíncrono para canais externos, garantindo **entrega *at-least-once* sem perda de eventos**, **idempotência ponta a ponta** e **alta vazão sem bloqueio de fila** (*Head-of-Line Blocking*).
+## Stack
 
-### Fluxo de Dados
+| Tecnologia | Uso |
+|---|---|
+| Java 21 | Versao definida nos modulos Maven |
+| Spring Boot 4.2 | API REST, JPA, scheduling, Kafka e Mail |
+| Maven Wrapper | Build multi-modulo |
+| PostgreSQL 17 | Persistencia e transactional outbox |
+| Apache Kafka 3.9 | Transporte assincrono dos eventos |
+| Flyway | Migracoes do banco |
+| Docker Compose | Ambiente local completo |
+| Mailpit | Servidor SMTP e caixa de entrada local |
+| Kafka UI | Inspecao de topicos, retry e DLT |
 
-1. **Ingestão (`order-service`):** Recebe `POST /communicationMessage` com `Idempotency-Key`, valida o contrato TMF681 e persiste na mesma transação ACID (`@Transactional`) o registro em `communication_message` (`state = initial`) e o evento em `outbox_events` (`status = PENDING`).
-2. **Publicação Confiável (`outbox-relay-service`):** Worker agendado com **Virtual Threads** que consulta lotes pendentes usando `FOR UPDATE SKIP LOCKED` no PostgreSQL (permitindo escalabilidade horizontal sem concorrência entre réplicas) e publica no tópico Kafka `tmf681.communication.dispatch`.
-3. **Despacho e Resiliência (`notification-service`):** Consome os eventos com **Non-Blocking Retries** (`@RetryableTopic`), seleciona o canal via **Strategy Pattern** (`EmailChannelDispatcher` / `SmsChannelDispatcher`), atualiza a máquina de estados TMF681 (`initial` → `inProgress` → `completed` / `failed`) e dispara callbacks HTTP `POST` para assinantes cadastrados no recurso `/hub`.
+As imagens Docker usam Eclipse Temurin 25 para build e runtime; o bytecode e a configuracao Maven continuam definidos para Java 21.
 
----
-
-## Estrutura do Projeto (Multi-Módulo Maven)
+## Arquitetura
 
 ```text
-communication-platform/
-├── common/                  # Contratos públicos TMF681 (DTOs, Enums, Eventos Kafka)
-├── order-service/           # API REST TMF681 (/communicationMessage, /hub), Flyway e Outbox Writer
-├── outbox-relay-service/    # Worker de polling com SKIP LOCKED e produtor Kafka
-├── notification-service/    # Consumidor Kafka, Strategy de canais, @RetryableTopic, DLT e Webhooks
-├── Dockerfile               # Build multi-stage parametrizado por módulo
-└── docker-compose.yml       # Orquestração completa (Apps, PostgreSQL 17, Kafka 3.9, Kafka UI, Mailpit)
-
+Cliente
+  |
+  | POST / PATCH / GET
+  v
+order-service -> PostgreSQL
+  |                    |
+  | mesma transacao    | communication_message
+  |                    | outbox_events
+  v
+outbox-relay-service -> Kafka -> notification-service
+                                      |
+                                      +-> Email: JavaMailSender / Mailpit
+                                      +-> SMS: gateway local (log)
+                                      +-> Webhooks: RestClient
 ```
 
----
+### Modulos
 
-## Padrões de Engenharia Aplicados
+| Modulo | Responsabilidade |
+|---|---|
+| `common` | DTOs TMF681, enums, eventos Kafka e contratos compartilhados |
+| `order-service` | API REST, validacao, persistencia, Flyway, idempotencia e outbox |
+| `outbox-relay-service` | Worker de polling, lock SKIP LOCKED e publicacao no Kafka |
+| `notification-service` | Consumer, retries, DLT, dispatch por canal e webhooks |
 
-| Padrão / Técnica | Onde é Aplicado | Problema Resolvido |
-| --- | --- | --- |
-| **TMF681 Open API v4** | `common`, `order-service`, `notification-service` | Padronização de payload, ciclo de vida (`initial`, `inProgress`, `completed`, `failed`, `cancelled`) e eventos `/hub` (`CommunicationMessageStateChangeEvent`). |
-| **Transactional Outbox** | `order-service` + `outbox-relay-service` | Elimina inconsistências de *Dual Write* entre o banco relacional e o broker Kafka. |
-| **Concorrência Lock-Free** | `outbox-relay-service` (`SKIP LOCKED`) | Permite rodar múltiplas instâncias do relay em paralelo sem processar o mesmo registro duas vezes. |
-| **Idempotência Dupla** | `order-service` (`Idempotency-Key`) e `notification-service` | Evita criação duplicada na API REST e reenvio de e-mail/SMS em caso de rebalanceamento ou reentrega do Kafka. |
-| **Non-Blocking Retries + DLT** | `notification-service` (`@RetryableTopic`) | Desvia falhas transitórias para tópicos de atraso exponencial (`-retry-0`, `-retry-1`, `-retry-2` e `.DLT`) sem travar o processamento das demais mensagens da partição. |
-| **Strategy Pattern** | `ChannelDispatcher` (`EMAIL`, `SMS`) | Facilita a adição de novos canais (Push, WhatsApp) sem alterar o fluxo do consumidor Kafka. |
+### Fluxo de uma mensagem
 
----
+1. `order-service` valida o payload e verifica a chave de idempotencia.
+2. Na mesma transacao, grava `communication_message` no estado `initial` e o evento em `outbox_events` como `PENDING`.
+3. `outbox-relay-service` consulta eventos vencidos com `FOR UPDATE SKIP LOCKED`, publica no topico `tmf681.communication.dispatch` e marca o evento como `PUBLISHED`.
+4. `notification-service` consome o evento e muda o estado para `inProgress`.
+5. O dispatcher envia por e-mail ou registra o SMS no log.
+6. Em caso de sucesso, o estado vira `completed`; depois das tentativas configuradas, falhas vao para `FAILED` no DLT.
 
-## Stack Tecnológica
+Falhas no envio do webhook nao mudam o estado da comunicacao e sao registradas nos logs.
 
-* **Linguagem & Runtime:** Java 25+ (com Virtual Threads habilitadas)
-* **Framework:** Spring Boot 4.2, Spring Data JPA, Spring Kafka 4.2, Spring Mail, Spring RestClient
-* **Banco de Dados & Migrações:** PostgreSQL 17, Flyway
-* **Mensageria:** Apache Kafka 3.9 (KRaft mode — sem ZooKeeper)
-* **Ferramentas de Observabilidade & Teste Local:** Kafka UI, Mailpit (servidor SMTP + Webmail local)
-* **Containerização:** Docker & Docker Compose (Multi-stage build com Eclipse Temurin Alpine)
+## Execucao com Docker Compose
 
----
+Pre-requisitos:
 
-## Como Executar o Projeto
+- Docker Desktop ou Docker Engine;
+- Docker Compose;
+- portas locais `5432`, `8080`, `8081`, `8082`, `8025`, `1025`, `8090` e `9092` livres.
 
-### Pré-requisitos
-
-* Docker e Docker Compose instalados
-* Portas livres: `5432` (PostgreSQL), `8025`/`1025` (Mailpit), `8080` (`order-service`), `8081` (`outbox-relay-service`), `8082` (`notification-service`), `8090` (Kafka UI) e `9092` (Kafka)
-
-### Subindo Toda a Stack com Docker Compose
-
-Na raiz do repositório, execute:
+Na raiz do repositorio:
 
 ```bash
 docker compose up -d --build
-
 ```
 
-Acompanhe os logs dos microsserviços:
+Acompanhe os logs:
 
 ```bash
 docker compose logs -f order-service outbox-relay-service notification-service
-
 ```
 
-### Interfaces Web Disponíveis
-
-* **API TMF681 (`order-service`):** `http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage`
-* **Health Check (`outbox-relay-service`):** `http://localhost:8081/actuator/health`
-* **Mailpit (Caixa de Entrada de E-mails):** `http://localhost:8025`
-* **Kafka UI (Tópicos, Retry e DLT):** `http://localhost:8090`
-
----
-
-## Guia Rápido de Uso da API (TMF681)
-
-### 1. Registrar um Listener de Webhook (`/hub`)
-
-Inscreva uma URL externa (ex.: `[https://webhook.site](https://webhook.site)`) para receber notificações `CommunicationMessageStateChangeEvent`:
+Encerrar e remover os containers:
 
 ```bash
-curl -X POST http://localhost:8080/tmf-api/communicationManagement/v4/hub \
-  -H "Content-Type: application/json" \
-  -d '{
-    "callback": "https://webhook.site/seu-endpoint-aqui",
-    "query": "state=completed"
-  }'
-
+docker compose down
 ```
 
-### 2. Solicitar Envio de E-mail (`POST /communicationMessage`)
+Para apagar tambem os dados persistidos do PostgreSQL:
 
 ```bash
-curl -X POST http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: msg-welcome-001" \
-  -d '{
-    "description": "Boas-vindas ao novo cliente",
-    "messageType": "email",
-    "priority": "1",
-    "subject": "Bem-vindo à Plataforma!",
-    "content": "Olá! Seu cadastro foi ativado com sucesso.",
-    "sender": {
-      "id": "sys-onboarding",
-      "email": "no-reply@empresa.com.br"
-    },
-    "receiver": [
-      {
-        "id": "cust-101",
-        "name": "Davidson Aguiar",
-        "email": "davidson@email.com"
-      }
-    ]
-  }'
-
+docker compose down -v
 ```
 
-**Resposta (`201 Created`):** Retorna imediatamente o recurso com `"state": "initial"`. Em poucos instantes, o e-mail aparecerá no **Mailpit** (`http://localhost:8025`) e o status passará para `"completed"`.
+## Interfaces locais
 
-### 3. Consultar Status da Comunicação (`GET /communicationMessage/{id}`)
+| Recurso | Endereco |
+|---|---|
+| CommunicationMessage API | `http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage` |
+| Hub de webhooks | `http://localhost:8080/tmf-api/communicationManagement/v4/hub` |
+| Outbox relay actuator | `http://localhost:8081/actuator/health` |
+| Notification service | `http://localhost:8082` |
+| Mailpit | `http://localhost:8025` |
+| Kafka UI | `http://localhost:8090` |
+| Kafka | `localhost:9092` |
+| PostgreSQL | `localhost:5432` |
+
+O notification-service nao expõe atualmente um endpoint REST proprio; a porta host `8082` aponta para o seu servico Spring.
+
+## API
+
+Base TMF681:
+
+```text
+/tmf-api/communicationManagement/v4
+```
+
+### Criar e enviar uma comunicacao
+
+```http
+POST /communicationMessage
+Content-Type: application/json
+Idempotency-Key: welcome-001
+```
+
+Exemplo de e-mail:
 
 ```bash
-curl http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage/{id}
-
+curl -X POST "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage" ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: welcome-001" ^
+  -d "{\"description\":\"Boas-vindas\",\"messageType\":\"email\",\"priority\":\"1\",\"subject\":\"Bem-vindo\",\"content\":\"Seu cadastro foi ativado.\",\"sender\":{\"id\":\"system\",\"name\":\"Plataforma\",\"email\":\"no-reply@communication.local\"},\"receiver\":[{\"id\":\"customer-101\",\"name\":\"Davidson\",\"email\":\"davidson@example.com\"}],\"characteristic\":[{\"name\":\"campaign\",\"value\":\"onboarding\"}]}"
 ```
 
-### 4. Testando Resiliência (Retry Exponencial e DLT)
+Exemplo de SMS:
 
-1. Pare o servidor SMTP simulado: `docker stop tmf681-mailpit`
-2. Dispare uma nova mensagem de e-mail com uma nova `Idempotency-Key`.
-3. Observe no **Kafka UI** (`http://localhost:8090`) a passagem pelos tópicos `tmf681.communication.dispatch-retry-0` (2s), `-retry-1` (4s), `-retry-2` (8s) e a chegada final em `tmf681.communication.dispatch.DLT`, enquanto o recurso assume `"state": "failed"`.
-4. Restaure o Mailpit: `docker start tmf681-mailpit`
+```bash
+curl -X POST "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage" ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: sms-001" ^
+  -d "{\"messageType\":\"sms\",\"content\":\"Seu codigo e 123456\",\"receiver\":[{\"id\":\"customer-101\",\"phoneNumber\":\"+5582999990000\"}]}"
+```
 
----
+Validacoes:
 
-## Próximos Passos Planejados
+- `messageType` deve ser `email` ou `sms`;
+- `content` e obrigatorio;
+- e-mail exige `subject` e destinatarios com `email`;
+- SMS exige telefone no formato E.164, por exemplo `+5582999990000`;
+- `Idempotency-Key` e opcional, mas recomendada; uma chave ja usada retorna o recurso original.
+- `scheduledSendTime` aceita uma data/hora ISO 8601 com offset, por exemplo `2026-12-20T15:30:00-03:00`.
 
-* Documentação interativa via **SpringDoc OpenAPI (Swagger UI)** no `order-service`
-* Suporte ao endpoint `PATCH /communicationMessage/{id}` para cancelamento de mensagens agendadas (`state = cancelled`)
-* Testes de integração ponta a ponta com **Testcontainers** (PostgreSQL + Kafka)
+### Listar e filtrar
+
+```bash
+curl "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage?state=initial&messageType=email&offset=0&limit=20"
+```
+
+Filtros suportados:
+
+- `state`: `initial`, `inProgress`, `completed`, `failed`, `cancelled`;
+- `messageType`: `email`, `sms`;
+- `priority`;
+- `offset` e `limit` (limite aceito entre `1` e `100`);
+- `fields`: selecao parcial de campos TMF681, por exemplo `fields=id,state,content`.
+
+A resposta inclui os headers:
+
+- `X-Total-Count`;
+- `X-Result-Count`.
+
+### Consultar por ID
+
+```bash
+curl "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage/{id}"
+```
+
+O parametro opcional `fields` pode ser usado na consulta individual.
+
+### Atualizar ou cancelar
+
+Alterar descricao ou reagendar:
+
+```bash
+curl -X PATCH "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage/{id}" ^
+  -H "Content-Type: application/merge-patch+json" ^
+  -d "{\"scheduledSendTime\":\"2026-12-21T10:00:00-03:00\",\"description\":\"Nova descricao\"}"
+```
+
+Cancelar:
+
+```bash
+curl -X PATCH "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage/{id}" ^
+  -H "Content-Type: application/merge-patch+json" ^
+  -d "{\"state\":\"cancelled\"}"
+```
+
+Somente mensagens em `initial` podem ser reagendadas ou canceladas. Depois da captura pelo relay, o evento pendente nao pode mais ser alterado.
+
+### Estados
+
+| Estado | Significado |
+|---|---|
+| `initial` | Criada e aguardando ou reagendada |
+| `inProgress` | Capturada pelo consumer e em despacho |
+| `completed` | E-mail/SMS processado com sucesso |
+| `failed` | Falhas esgotadas e evento enviado ao DLT |
+| `cancelled` | Cancelada antes do envio |
+
+## Webhooks
+
+### Registrar listener
+
+```bash
+curl -X POST "http://localhost:8080/tmf-api/communicationManagement/v4/hub" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"callback\":\"https://seu-servico.example.com/events\",\"query\":\"state=completed\"}"
+```
+
+Campos:
+
+- `callback`: URL que recebera `POST`;
+- `query`: filtro simples. Atualmente suporta `state=<estado>`; estados JSON como `inProgress` e nomes enum como `IN_PROGRESS` sao aceitos.
+
+Resposta `201 Created` inclui `id`, `callback` e `query`.
+
+### Remover listener
+
+```bash
+curl -X DELETE "http://localhost:8080/tmf-api/communicationManagement/v4/hub/{subscriptionId}"
+```
+
+Os eventos enviados possuem o tipo `CommunicationMessageStateChangeEvent` e sao publicados no formato TMF681 usado por `Tmf681StateChangeEvent`.
+
+## Outbox, Kafka e retries
+
+Configuracoes principais em `outbox-relay-service/src/main/resources/application.yaml`:
+
+| Propriedade | Padrao |
+|---|---|
+| `app.outbox.topic` | `tmf681.communication.dispatch` |
+| `app.outbox.batch-size` | `50` |
+| `app.outbox.max-retries` | `5` |
+| `app.outbox.polling-delay-ms` | `1000` |
+
+A configuracao do producer usa acknowledgements `all` e idempotencia habilitada.
+
+No consumer, `@RetryableTopic` esta configurado para:
+
+- 4 tentativas no total;
+- backoff inicial de 2 segundos;
+- multiplicador 2;
+- delay maximo de 10 segundos;
+- topicos retry gerados pelo Spring Kafka;
+- topico DLT `tmf681.communication.dispatch.DLT`.
+
+## Testar resiliencia
+
+1. Verifique o log da notificacao ou envie uma mensagem de e-mail.
+2. Pare o Mailpit:
+
+```bash
+docker compose stop mailpit
+```
+
+3. Envie uma mensagem com uma nova `Idempotency-Key`.
+4. Observe no Kafka UI os topicos de retry e o DLT.
+5. Reinicie o Mailpit:
+
+```bash
+docker compose start mailpit
+```
+
+## Desenvolver e testar localmente
+
+Na raiz:
+
+```bash
+./mvnw test
+./mvnw clean package
+```
+
+No Windows, use `mvnw.cmd`:
+
+```bat
+mvnw.cmd test
+mvnw.cmd clean package
+```
+
+Os testes atuais verificam o contexto de inicializacao dos modulos. O projeto ainda nao possui Testcontainers nem suite ponta a ponta automatizada.
+
+## Configuracao local
+
+Os defaults podem ser sobrescritos por variaveis de ambiente:
+
+| Servico | Variaveis |
+|---|---|
+| Todos | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` |
+| Relay | `SPRING_KAFKA_BOOTSTRAP_SERVERS` |
+| Notification | `SPRING_KAFKA_BOOTSTRAP_SERVERS`, `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` |
+
+Cada modulo possui virtual threads habilitadas em `spring.threads.virtual.enabled=true`.
+
+## Limites e proximos passos
+
+Recursos implementados:
+
+- POST, GET por ID e GET de lista;
+- PATCH para descricao, reagendamento e cancelamento;
+- registro e remocao de assinaturas de webhook;
+- filtro por estado, tipo, prioridade e paginacao;
+- e-mail real via SMTP e SMS como gateway simulado por log;
+- transactional outbox, retries, DLT e webhooks.
+
+Nao implementados ou nao incluidos no ambiente atual:
+
+- SpringDoc/Swagger UI;
+- autenticacao e autorizacao;
+- gateway SMS externo;
+- cancelamento de webhook por inatividade;
+- persistencia do payload de falha do dispatcher;
+- testes de integracao com PostgreSQL e Kafka via Testcontainers.
