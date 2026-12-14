@@ -1,5 +1,6 @@
 package com.davidsonaguiar.orderservice.domain.entity;
 
+import com.davidsonaguiar.common.tmf681.dto.AttachmentRefOrValue;
 import com.davidsonaguiar.common.tmf681.dto.Characteristic;
 import com.davidsonaguiar.common.tmf681.dto.Receiver;
 import com.davidsonaguiar.common.tmf681.dto.Sender;
@@ -67,6 +68,10 @@ public class CommunicationMessageEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "characteristics_json", columnDefinition = "jsonb")
     private List<Characteristic> characteristics;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "attachments", columnDefinition = "jsonb")
+    private List<AttachmentRefOrValue> attachments;
 
     @Column(name = "at_type", length = 100)
     private String atType;

@@ -43,6 +43,7 @@ public class CommunicationFailureHandler {
                     event.sender(),
                     event.receivers(),
                     event.characteristics(),
+                    event.attachments(),
                     "CommunicationMessage"
             );
 

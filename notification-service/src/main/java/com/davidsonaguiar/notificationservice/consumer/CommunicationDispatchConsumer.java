@@ -131,6 +131,7 @@ public class CommunicationDispatchConsumer {
                 event.sender(),
                 event.receivers(),
                 event.characteristics(),
+                event.attachments(),
                 "CommunicationMessage"
         );
     }

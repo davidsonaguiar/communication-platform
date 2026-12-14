@@ -89,6 +89,7 @@ public class CommunicationOrderService {
                 request.sender(),
                 request.receiver(),
                 request.characteristic(),
+                request.attachment(),
                 now
         );
 
@@ -144,6 +145,7 @@ public class CommunicationOrderService {
                     entity.getSender(),
                     entity.getReceivers(),
                     entity.getCharacteristics(),
+                    entity.getAttachments(),
                     now
             );
 
@@ -239,6 +241,7 @@ public class CommunicationOrderService {
                 entity.getSender(),
                 entity.getReceivers(),
                 entity.getCharacteristics(),
+                entity.getAttachments(),
                 entity.getAtType()
         );
     }

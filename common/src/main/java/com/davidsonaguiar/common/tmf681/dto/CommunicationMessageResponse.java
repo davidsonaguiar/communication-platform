@@ -24,7 +24,7 @@ public record CommunicationMessageResponse(
         Sender sender,
         List<Receiver> receiver,
         List<Characteristic> characteristic,
-
+        List<AttachmentRefOrValue> attachment,
         @JsonProperty("@type")
         String atType
 ) {}

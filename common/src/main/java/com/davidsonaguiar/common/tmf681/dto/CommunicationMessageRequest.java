@@ -30,11 +30,13 @@ public record CommunicationMessageRequest(
         Sender sender,
 
         @NotEmpty(message = "Pelo menos um destinatário (receiver) deve ser informado")
-        @Valid
-        List<Receiver> receiver,
+        List<@Valid Receiver> receiver,
 
         @Valid
-        List<Characteristic> characteristic,
+        List<@Valid Characteristic> characteristic,
+
+        @Valid
+        List<@Valid AttachmentRefOrValue> attachment,
 
         @JsonProperty("@type")
         String atType,
