@@ -45,3 +45,12 @@ app:
   kafka:
     topic: tmf681.communication.dispatch
     dlt-topic: tmf681.communication.dispatch.DLT
+
+  email:
+    provider: ${APP_EMAIL_PROVIDER:smtp}
+    default-from: ${APP_EMAIL_DEFAULT_FROM:no-reply@tmf681-platform.local}
+
+  sms:
+    provider: ${APP_SMS_PROVIDER:mock}
+    gateway-url: ${APP_SMS_GATEWAY_URL:http://localhost:1080}
+    sender-id: ${APP_SMS_SENDER_ID:TMF681}

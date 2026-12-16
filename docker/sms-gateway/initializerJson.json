@@ -1,0 +1,18 @@
+[
+  {
+    "httpRequest": {
+      "method": "POST",
+      "path": "/v1/sms/messages"
+    },
+    "httpResponse": {
+      "statusCode": 202,
+      "headers": {
+        "Content-Type": ["application/json"]
+      },
+      "body": {
+        "status": "QUEUED",
+        "provider": "TMF681-Mock-SMS-Gateway"
+      }
+    }
+  }
+]

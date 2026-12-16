@@ -4,28 +4,27 @@ import com.davidsonaguiar.common.tmf681.dto.AttachmentRefOrValue;
 import com.davidsonaguiar.common.tmf681.dto.Receiver;
 import com.davidsonaguiar.common.tmf681.enums.MessageType;
 import com.davidsonaguiar.common.tmf681.event.CommunicationDispatchEvent;
-import jakarta.mail.MessagingException;
-import jakarta.mail.internet.MimeMessage;
+import com.davidsonaguiar.notificationservice.dispatcher.email.EmailGatewayClient;
+import com.davidsonaguiar.notificationservice.dispatcher.email.EmailGatewayClient.EmailAttachment;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 
-@Slf4j
 @Component
 @RequiredArgsConstructor
 public class EmailChannelDispatcher implements ChannelDispatcher {
 
-    private final JavaMailSender mailSender;
+    private final EmailGatewayClient emailGatewayClient;
     private final RestClient.Builder restClientBuilder;
+
+    @Value("${app.email.default-from:no-reply@tmf681-platform.local}")
+    private String defaultFrom;
 
     @Override
     public MessageType supportedType() {
@@ -34,8 +33,7 @@ public class EmailChannelDispatcher implements ChannelDispatcher {
 
     @Override
     public void dispatch(CommunicationDispatchEvent event) {
-        List<Receiver> receivers = event.receivers();
-        String[] toAddresses = receivers.stream()
+        String[] toAddresses = event.receivers().stream()
                 .map(Receiver::email)
                 .filter(StringUtils::hasText)
                 .toArray(String[]::new);
@@ -44,48 +42,38 @@ public class EmailChannelDispatcher implements ChannelDispatcher {
             throw new IllegalArgumentException("Nenhum destinatário possui e-mail válido.");
         }
 
-        try {
-            MimeMessage mimeMessage = mailSender.createMimeMessage();
-            boolean hasAttachments = event.attachments() != null && !event.attachments().isEmpty();
+        String from = (event.sender() != null && StringUtils.hasText(event.sender().email()))
+                ? event.sender().email()
+                : defaultFrom;
 
-            MimeMessageHelper helper = new MimeMessageHelper(
-                    mimeMessage,
-                    hasAttachments,
-                    StandardCharsets.UTF_8.name()
-            );
+        String subject = StringUtils.hasText(event.subject()) ? event.subject() : "(Sem assunto)";
+        List<EmailAttachment> resolvedAttachments = resolveAttachments(event.attachments());
 
-            String from = (event.sender() != null && StringUtils.hasText(event.sender().email()))
-                    ? event.sender().email()
-                    : "no-reply@tmf681-platform.local";
-
-            helper.setFrom(from);
-            helper.setTo(toAddresses);
-            helper.setSubject(StringUtils.hasText(event.subject()) ? event.subject() : "(Sem assunto)");
-            helper.setText(event.content(), false);
-
-            if (hasAttachments) {
-                for (AttachmentRefOrValue attachment : event.attachments()) {
-                    attachFile(helper, attachment);
-                }
-            }
-
-            mailSender.send(mimeMessage);
-            log.info("E-mail enviado com sucesso | communicationMessageId={} | destinatários={} | anexos={}",
-                    event.communicationMessageId(), toAddresses.length, hasAttachments ? event.attachments().size() : 0);
-
-        } catch (MessagingException ex) {
-            throw new IllegalStateException("Falha ao construir MimeMessage para envio SMTP", ex);
-        }
+        emailGatewayClient.sendEmail(
+                event.communicationMessageId(),
+                from,
+                toAddresses,
+                subject,
+                event.content(),
+                resolvedAttachments
+        );
     }
 
-    private void attachFile(MimeMessageHelper helper, AttachmentRefOrValue attachment) throws MessagingException {
-        String filename = StringUtils.hasText(attachment.name()) ? attachment.name() : "anexo.bin";
-        String contentType = StringUtils.hasText(attachment.mimeType())
-                ? attachment.mimeType()
-                : "application/octet-stream";
+    private List<EmailAttachment> resolveAttachments(List<AttachmentRefOrValue> attachments) {
+        if (attachments == null || attachments.isEmpty()) {
+            return Collections.emptyList();
+        }
 
-        byte[] fileBytes = resolveBytes(attachment);
-        helper.addAttachment(filename, new ByteArrayResource(fileBytes), contentType);
+        return attachments.stream()
+                .map(att -> {
+                    String filename = StringUtils.hasText(att.name()) ? att.name() : "anexo.bin";
+                    String contentType = StringUtils.hasText(att.mimeType())
+                            ? att.mimeType()
+                            : "application/octet-stream";
+                    byte[] bytes = resolveBytes(att);
+                    return new EmailAttachment(filename, contentType, bytes);
+                })
+                .toList();
     }
 
     private byte[] resolveBytes(AttachmentRefOrValue attachment) {

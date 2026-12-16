@@ -25,6 +25,7 @@ O projeto separa a API e a escrita no banco do processamento assíncrono com Kaf
 | Flyway | Migrações do banco |
 | Docker Compose | Ambiente local completo |
 | Mailpit | Servidor SMTP e caixa de entrada local |
+| MockServer | Gateway HTTP mock para SMS |
 | Kafka UI | Inspeção de tópicos, retry e DLT |
 
 As imagens Docker usam Eclipse Temurin 25 para build e runtime; o bytecode e a configuração Maven continuam definidos para Java 21.
@@ -44,7 +45,7 @@ order-service -> PostgreSQL
 outbox-relay-service -> Kafka -> notification-service
                                       |
                                       +-> Email: JavaMailSender (MimeMessage) / Mailpit
-                                      +-> SMS: gateway local (log)
+                                      +-> SMS: gateway HTTP mock (MockServer)
                                       +-> Webhooks (/hub): RestClient
 
 ```
@@ -56,7 +57,7 @@ outbox-relay-service -> Kafka -> notification-service
 | `common` | DTOs TMF681 (`AttachmentRefOrValue`, `PatchRequest`), enums, eventos Kafka e contratos compartilhados |
 | `order-service` | API REST, Swagger UI, validação, persistência, Flyway, idempotência e outbox |
 | `outbox-relay-service` | Worker de polling, lock `SKIP LOCKED` e publicação no Kafka |
-| `notification-service` | Consumer, retries, DLT, dispatch por canal com anexos e webhooks `/hub` |
+| `notification-service` | Consumer, retries, DLT, dispatch por canal com anexos, clientes de gateway e webhooks `/hub` |
 
 ### Fluxo de uma mensagem
 
@@ -69,7 +70,8 @@ outbox-relay-service -> Kafka -> notification-service
 3. `outbox-relay-service` consulta eventos vencidos (`available_at <= NOW()`) com `FOR UPDATE SKIP LOCKED`, publica no tópico `tmf681.communication.dispatch` e marca o evento como `PUBLISHED`.
 4. `notification-service` consome os eventos:
 * eventos de ciclo de vida (`CreateEvent` / `DeleteEvent`) disparam apenas webhooks no `/hub`;
-* comandos de despacho mudam o estado para `inProgress`, enviam via canal (com anexos Base64 ou baixados por URL no e-mail) e concluem em `completed`.
+* comandos de despacho mudam o estado para `inProgress`, enviam por SMTP ou pelo gateway HTTP de SMS e concluem em `completed`;
+* e-mails podem incluir anexos Base64 ou arquivos baixados por URL.
 
 
 5. Em caso de falha após esgotar as tentativas de retry, o DLT marca a comunicação como `failed` e notifica o `/hub`.
@@ -82,7 +84,7 @@ Pré-requisitos:
 
 * Docker Desktop ou Docker Engine;
 * Docker Compose;
-* portas locais `5432`, `8080`, `8081`, `8082`, `8025`, `1025`, `8090` e `9092` livres.
+* portas locais `5432`, `8080`, `8081`, `8082`, `8025`, `1025`, `1080`, `8090` e `9092` livres.
 
 Na raiz do repositório:
 
@@ -123,6 +125,7 @@ docker compose down -v
 | Outbox relay actuator | `http://localhost:8081/actuator/health` |
 | Notification service | `http://localhost:8082` |
 | Mailpit | `http://localhost:8025` |
+| Gateway SMS mock (MockServer) | `http://localhost:1080` |
 | Kafka UI | `http://localhost:8090` |
 | Kafka | `localhost:9092` |
 | PostgreSQL | `localhost:5432` |
@@ -166,6 +169,8 @@ curl -X POST "http://localhost:8080/tmf-api/communicationManagement/v4/communica
   -d "{\"messageType\":\"sms\",\"content\":\"Seu codigo e 123456\",\"receiver\":[{\"id\":\"customer-101\",\"phoneNumber\":\"+5582999990000\"}]}"
 
 ```
+
+O SMS é enviado por HTTP ao gateway mock configurado em `APP_SMS_GATEWAY_URL`. Cada destinatário válido recebe uma requisição `POST /v1/sms/messages` com o identificador da comunicação, remetente, telefone, nome do receptor e texto.
 
 Validações:
 
@@ -254,7 +259,7 @@ Remove fisicamente registros que já encerraram o ciclo de vida (`completed`, `f
 ```bash
 curl -X POST "http://localhost:8080/tmf-api/communicationManagement/v4/hub" ^
   -H "Content-Type: application/json" ^
-  -d "{\"callback\":\"[https://seu-servico.example.com/events](https://seu-servico.example.com/events)\",\"query\":\"state=completed\"}"
+  -d "{\"callback\":\"https://seu-servico.example.com/events\",\"query\":\"state=completed\"}"
 
 ```
 
@@ -319,6 +324,8 @@ docker compose start mailpit
 
 ```
 
+Para testar o gateway SMS, pare o MockServer com `docker compose stop sms-gateway`, envie uma mensagem SMS e observe o retry/DLT. Depois execute `docker compose start sms-gateway` para restaurar o serviço.
+
 ## Desenvolver e testar localmente
 
 Na raiz:
@@ -347,7 +354,9 @@ Os defaults podem ser sobrescritos por variáveis de ambiente:
 | --- | --- |
 | Todos | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` |
 | Relay | `SPRING_KAFKA_BOOTSTRAP_SERVERS` |
-| Notification | `SPRING_KAFKA_BOOTSTRAP_SERVERS`, `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` |
+| Notification | `SPRING_KAFKA_BOOTSTRAP_SERVERS`, `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `APP_EMAIL_PROVIDER`, `APP_EMAIL_DEFAULT_FROM`, `APP_SMS_PROVIDER`, `APP_SMS_GATEWAY_URL`, `APP_SMS_SENDER_ID` |
+
+Os provedores padrão são `smtp` para e-mail e `mock` para SMS. Os nomes dos clientes podem ser trocados via `APP_EMAIL_PROVIDER` e `APP_SMS_PROVIDER` sem alterar os dispatchers.
 
 Cada módulo possui virtual threads habilitadas em `spring.threads.virtual.enabled=true`.
 
@@ -361,12 +370,14 @@ Recursos implementados:
 * registro e remoção de assinaturas de webhook (`/hub`) com eventos `Create`, `StateChange` e `Delete`;
 * filtro por estado, tipo, prioridade, seleção parcial (`fields`) e paginação (`offset`/`limit`);
 * documentação interativa via SpringDoc / Swagger UI;
-* e-mail real via SMTP e SMS como gateway simulado por log;
+* e-mail real via SMTP com suporte a anexos;
+* SMS enviado por HTTP ao gateway mock do MockServer, configurável por `APP_SMS_GATEWAY_URL`;
+* clientes de disparo isolados por interfaces (`EmailGatewayClient` e `SmsGatewayClient`);
 * transactional outbox, retries, DLT e webhooks.
 
 Não implementados ou não incluídos no ambiente atual:
 
-* gateway SMS externo (ex.: MockServer / Twilio);
+* provedores SMS externos além do gateway mock (ex.: Twilio);
 * autenticação e autorização (OAuth2 / JWT);
 * cancelamento automático de webhook por inatividade;
 * persistência do payload de falha do dispatcher;
