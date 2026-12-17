@@ -43,5 +43,5 @@ app:
   outbox:
     topic: tmf681.communication.dispatch
     batch-size: 50
-    poll-interval-ms: 1000
-    dispatch-timeout-minutes: 15
+    polling-delay-ms: 1000
+    max-retries: 5

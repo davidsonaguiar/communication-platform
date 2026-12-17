@@ -350,6 +350,9 @@ O teste `CommunicationMessageIntegrationTest`, no módulo `order-service`, usa P
 * criação de comunicação com idempotência e gravação de dois eventos `PENDING` no outbox;
 * agendamento/cancelamento, exclusão apenas após o encerramento e retorno `404` após a remoção;
 * seleção parcial de campos e headers de paginação `X-Total-Count` e `X-Result-Count`.
+* validação de payload por canal e registro/remoção de assinaturas no `/hub`.
+
+A suite também inclui testes unitários para `ChannelValidator`, `CommunicationOrderService`, `OutboxPollingRelay`, dispatchers de e-mail/SMS e tratamento de falhas no DLT.
 
 Os testes exigem Docker disponível e em execução. Para executar apenas os testes de integração do `order-service`:
 
@@ -363,7 +366,14 @@ No Windows:
 mvnw.cmd -pl order-service -am test
 ```
 
-Os demais testes verificam o carregamento do contexto Spring dos respectivos módulos. O projeto ainda não possui uma suite ponta a ponta automatizada com todos os serviços, Kafka e dispatchers.
+Executar as suites dos demais módulos:
+
+```bash
+./mvnw -pl outbox-relay-service -am test
+./mvnw -pl notification-service -am test
+```
+
+Os módulos `outbox-relay-service` e `notification-service` também possuem testes unitários e testes de contexto Spring. Há smoke test Docker Compose ponta a ponta para o fluxo Kafka, relay e SMS; o projeto ainda não possui uma suite Kafka Testcontainers automatizada por classe de integração.
 
 ## Configuração local
 

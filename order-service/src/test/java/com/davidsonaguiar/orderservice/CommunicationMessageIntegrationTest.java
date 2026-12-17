@@ -50,14 +50,14 @@ class CommunicationMessageIntegrationTest {
     private OutboxEventRepository outboxRepository;
 
     @Test
-    void deveCriarMensagemComIdempotenciaEGravarEventosNoOutbox() throws Exception {
+    void shouldCreateMessageWithIdempotencyAndPersistOutboxEvents() throws Exception {
         String idempotencyKey = "it-key-" + UUID.randomUUID();
         String payload = """
                 {
-                  "description": "Teste integração",
+                  "description": "Integration test",
                   "messageType": "email",
-                  "subject": "Assunto Teste",
-                  "content": "Conteúdo do e-mail",
+                  "subject": "Test Subject",
+                  "content": "Test email content",
                   "receiver": [
                     { "id": "rec-1", "email": "teste@exemplo.com" }
                   ]
@@ -89,12 +89,12 @@ class CommunicationMessageIntegrationTest {
     }
 
     @Test
-    void deveAgendarCancelarEExcluirMensagemRespeitandoRegrasDeEstado() throws Exception {
+    void shouldScheduleCancelAndDeleteMessageAccordingToStateRules() throws Exception {
         OffsetDateTime futureTime = OffsetDateTime.now(ZoneOffset.UTC).plusHours(2);
         String payload = """
                 {
                   "messageType": "sms",
-                  "content": "Mensagem agendada",
+                  "content": "Scheduled message",
                   "scheduledSendTime": "%s",
                   "receiver": [
                     { "id": "rec-2", "phoneNumber": "+5582999991111" }
@@ -130,7 +130,7 @@ class CommunicationMessageIntegrationTest {
     }
 
     @Test
-    void deveFiltrarCamposViaQueryParamFieldsERetornarHeadersPaginacao() throws Exception {
+    void shouldFilterFieldsAndReturnPaginationHeaders() throws Exception {
         mockMvc.perform(get(BASE_PATH)
                         .param("fields", "id,state")
                         .param("offset", "0")
@@ -138,5 +138,57 @@ class CommunicationMessageIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(header().exists("X-Total-Count"))
                 .andExpect(header().exists("X-Result-Count"));
+    }
+
+    @Test
+    void shouldRejectInvalidChannelPayloads() throws Exception {
+        mockMvc.perform(post(BASE_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messageType": "email",
+                                  "content": "Email content",
+                                  "receiver": [
+                                    { "id": "receiver-1", "email": "receiver@example.com" }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post(BASE_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messageType": "sms",
+                                  "content": "SMS content",
+                                  "receiver": [
+                                    { "id": "receiver-1", "phoneNumber": "82999990000" }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void shouldRegisterAndRemoveHubSubscription() throws Exception {
+        MvcResult result = mockMvc.perform(post(
+                                "/tmf-api/communicationManagement/v4/hub")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "callback": "http://callback.example.com/events",
+                                  "query": "state=completed"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.callback").value("http://callback.example.com/events"))
+                .andReturn();
+
+        String subscriptionId = jsonMapper.readTree(result.getResponse().getContentAsString())
+                .get("id")
+                .asString();
+
+        mockMvc.perform(delete("/tmf-api/communicationManagement/v4/hub/" + subscriptionId))
+                .andExpect(status().isNoContent());
     }
 }
