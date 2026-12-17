@@ -27,4 +27,13 @@ public class CommunicationMessageEntity {
 
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
+
+    @Column(name = "failure_reason", columnDefinition = "TEXT")
+    private String failureReason;
+
+    @Column(name = "failed_at")
+    private OffsetDateTime failedAt;
+
+    @Column(name = "retry_count", nullable = false)
+    private int retryCount = 0;
 }

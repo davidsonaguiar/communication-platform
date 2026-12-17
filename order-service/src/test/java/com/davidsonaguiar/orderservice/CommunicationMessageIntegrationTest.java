@@ -1,6 +1,9 @@
 package com.davidsonaguiar.orderservice;
 
+import com.davidsonaguiar.common.tmf681.enums.CommunicationState;
+import com.davidsonaguiar.orderservice.domain.entity.CommunicationMessageEntity;
 import com.davidsonaguiar.orderservice.domain.enums.OutboxStatus;
+import com.davidsonaguiar.orderservice.domain.repository.CommunicationMessageRepository;
 import com.davidsonaguiar.orderservice.domain.repository.EventSubscriptionRepository;
 import com.davidsonaguiar.orderservice.domain.repository.OutboxEventRepository;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,9 @@ class CommunicationMessageIntegrationTest {
 
     @Autowired
     private OutboxEventRepository outboxRepository;
+
+    @Autowired
+    private CommunicationMessageRepository messageRepository;
 
     @Autowired
     private EventSubscriptionRepository subscriptionRepository;
@@ -176,7 +182,7 @@ class CommunicationMessageIntegrationTest {
     @Test
     void shouldRegisterAndRemoveHubSubscription() throws Exception {
         MvcResult result = mockMvc.perform(post(
-                                "/tmf-api/communicationManagement/v4/hub")
+                        "/tmf-api/communicationManagement/v4/hub")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -212,5 +218,102 @@ class CommunicationMessageIntegrationTest {
                 .andExpect(jsonPath("$.reason").value("Invalid TMF681 Payload"));
 
         assertThat(subscriptionRepository.count()).isEqualTo(subscriptionsBefore);
+    }
+
+    @Test
+    void shouldExposePersistedFailureMetadataWhenGettingMessageById() throws Exception {
+        MvcResult created = mockMvc.perform(post(BASE_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messageType": "sms",
+                                  "content": "Failure metadata integration test",
+                                  "receiver": [
+                                    { "id": "receiver-1", "phoneNumber": "+5582999990000" }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String messageId = jsonMapper.readTree(created.getResponse().getContentAsString())
+                .get("id")
+                .asString();
+        OffsetDateTime failedAt = OffsetDateTime.parse("2026-12-16T20:00:17Z");
+        CommunicationMessageEntity message = messageRepository.findById(UUID.fromString(messageId))
+                .orElseThrow();
+        message.setState(CommunicationState.FAILED);
+        message.setFailureReason("Gateway unavailable");
+        message.setFailedAt(failedAt);
+        message.setRetryCount(2);
+        message.setUpdatedAt(failedAt);
+        messageRepository.save(message);
+
+        mockMvc.perform(get(BASE_PATH + "/" + messageId)
+                        .param("fields", "state,failureReason,failedAt,retryCount"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("failed"))
+                .andExpect(jsonPath("$.failureReason").value("Gateway unavailable"))
+                .andExpect(jsonPath("$.failedAt").value(failedAt.toString()))
+                .andExpect(jsonPath("$.retryCount").value(2));
+    }
+
+    @Test
+    void shouldRetryFailedMessageAndRejectRepeatedRetry() throws Exception {
+        MvcResult created = mockMvc.perform(post(BASE_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messageType": "sms",
+                                  "content": "Manual retry integration test",
+                                  "receiver": [
+                                    { "id": "receiver-1", "phoneNumber": "+5582999990000" }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String messageId = jsonMapper.readTree(created.getResponse().getContentAsString())
+                .get("id")
+                .asString();
+        OffsetDateTime failedAt = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1);
+        CommunicationMessageEntity message = messageRepository.findById(UUID.fromString(messageId))
+                .orElseThrow();
+        message.setState(CommunicationState.FAILED);
+        message.setFailureReason("Gateway unavailable");
+        message.setFailedAt(failedAt);
+        message.setRetryCount(2);
+        messageRepository.save(message);
+
+        mockMvc.perform(post(BASE_PATH + "/" + messageId + "/retry"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.state").value("initial"))
+                .andExpect(jsonPath("$.failureReason").doesNotExist())
+                .andExpect(jsonPath("$.failedAt").doesNotExist())
+                .andExpect(jsonPath("$.retryCount").value(3));
+
+        CommunicationMessageEntity retried = messageRepository.findById(UUID.fromString(messageId))
+                .orElseThrow();
+        assertThat(retried.getState()).isEqualTo(CommunicationState.INITIAL);
+        assertThat(retried.getFailureReason()).isNull();
+        assertThat(retried.getFailedAt()).isNull();
+        assertThat(retried.getRetryCount()).isEqualTo(3);
+
+        var dispatchCommands = outboxRepository.findAll().stream()
+                .filter(event -> event.getAggregateId().equals(UUID.fromString(messageId))
+                        && event.getEventType().equals("CommunicationDispatchCommand")
+                        && event.getStatus() == OutboxStatus.PENDING)
+                .toList();
+        assertThat(dispatchCommands).hasSize(2);
+
+        mockMvc.perform(post(BASE_PATH + "/" + messageId + "/retry"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenRetryingUnknownMessage() throws Exception {
+        mockMvc.perform(post(BASE_PATH + "/" + UUID.randomUUID() + "/retry"))
+                .andExpect(status().isNotFound());
     }
 }

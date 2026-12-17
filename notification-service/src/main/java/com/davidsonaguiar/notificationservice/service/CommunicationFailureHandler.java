@@ -23,10 +23,14 @@ public class CommunicationFailureHandler {
     private final WebhookNotificationService webhookNotificationService;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markAsFailedAndNotify(CommunicationDispatchEvent event) {
+    public void markAsFailedAndNotify(CommunicationDispatchEvent event, String errorMessage) {
         messageRepository.findById(event.communicationMessageId()).ifPresent(message -> {
+            OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
             message.setState(CommunicationState.FAILED);
-            message.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+            message.setFailureReason(errorMessage != null ? errorMessage : "Erro desconhecido ao processar na DLT.");
+            message.setFailedAt(now);
+            message.setUpdatedAt(now);
             messageRepository.save(message);
 
             CommunicationMessageResponse response = new CommunicationMessageResponse(
@@ -44,11 +48,15 @@ public class CommunicationFailureHandler {
                     event.receivers(),
                     event.characteristics(),
                     event.attachments(),
+                    message.getFailureReason(),
+                    message.getFailedAt(),
+                    message.getRetryCount(),
                     "CommunicationMessage"
             );
 
             webhookNotificationService.notifyStateChange(response);
-            log.info("[DLT-HANDLER] CommunicationMessage {} marcada como FAILED e webhook disparado.", message.getId());
+            log.info("[DLT-HANDLER] CommunicationMessage {} marcada como FAILED e webhook disparado. Motivo: {}",
+                    message.getId(), message.getFailureReason());
         });
     }
 }

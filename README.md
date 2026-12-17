@@ -79,6 +79,8 @@ outbox-relay-service -> Kafka -> notification-service
 
 Falhas no envio do webhook não mudam o estado da comunicação e são registradas nos logs.
 
+O registro da falha inclui o motivo e o horário. `retryCount` contabiliza reenvios acionados manualmente pelo usuário; as tentativas automáticas do Kafka não alteram esse contador.
+
 ## Execução com Docker Compose
 
 Pré-requisitos:
@@ -210,9 +212,19 @@ curl "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMess
 
 ```
 
-O parâmetro opcional `fields` pode ser usado na consulta individual.
+O parâmetro opcional `fields` pode ser usado na consulta individual, incluindo `failureReason`, `failedAt` e `retryCount`.
+
+Quando a mensagem falha na DLT, a consulta retorna o motivo em `failureReason` e o horário em `failedAt`. `retryCount` representa somente reenvios manuais solicitados pelo usuário, não as tentativas automáticas do Kafka.
 
 ### Atualizar ou cancelar
+
+Reprocessar manualmente uma mensagem que terminou em `failed`:
+
+```bash
+curl -X POST "http://localhost:8080/tmf-api/communicationManagement/v4/communicationMessage/{id}/retry"
+```
+
+A rota retorna `202 Accepted`, muda o estado para `initial`, limpa `failureReason` e `failedAt`, incrementa `retryCount` e grava um novo `CommunicationDispatchCommand` no outbox. Somente mensagens em `failed` podem ser reprocessadas; os retries automáticos do Kafka não incrementam esse contador.
 
 Alterar descrição ou reagendar:
 
@@ -274,6 +286,8 @@ Tipos de eventos publicados no `/hub`:
 * `CommunicationMessageCreateEvent`: disparado no `POST` da mensagem;
 * `CommunicationMessageStateChangeEvent`: disparado nas transições `inProgress`, `completed`, `failed` e `cancelled`;
 * `CommunicationMessageDeleteEvent`: disparado no `DELETE` de uma mensagem finalizada.
+
+O webhook de transição para `state=failed` inclui `failureReason`, `failedAt` e `retryCount`; o contador é reservado a reenvios manuais e não inclui retries automáticos do Kafka.
 
 Resposta `201 Created` inclui `id`, `callback` e `query`.
 
@@ -349,10 +363,11 @@ O teste `CommunicationMessageIntegrationTest`, no módulo `order-service`, usa P
 
 * criação de comunicação com idempotência e gravação de dois eventos `PENDING` no outbox;
 * agendamento/cancelamento, exclusão apenas após o encerramento e retorno `404` após a remoção;
-* seleção parcial de campos e headers de paginação `X-Total-Count` e `X-Result-Count`.
-* validação de payload por canal e registro/remoção de assinaturas no `/hub`.
+* seleção parcial de campos e headers de paginação `X-Total-Count` e `X-Result-Count`;
+* validação de payload por canal e registro/remoção de assinaturas no `/hub`;
+* leitura via API dos metadados de falha e retry manual de mensagens `failed`.
 
-A suite também inclui testes unitários para `ChannelValidator`, `CommunicationOrderService`, `OutboxPollingRelay`, dispatchers de e-mail/SMS e tratamento de falhas no DLT.
+A suite também inclui testes unitários para `ChannelValidator`, `CommunicationOrderService`, `OutboxPollingRelay`, dispatchers de e-mail/SMS e tratamento de falhas no DLT, incluindo a preservação do contador de reenvios manuais no webhook.
 
 Os testes exigem Docker disponível e em execução. Para executar apenas os testes de integração do `order-service`:
 
@@ -393,7 +408,7 @@ Cada módulo possui virtual threads habilitadas em `spring.threads.virtual.enabl
 
 Recursos implementados:
 
-* POST, GET por ID, GET de lista e DELETE (`204 No Content`);
+* POST, GET por ID, GET de lista, retry manual de mensagens `failed` e DELETE (`204 No Content`);
 * PATCH para descrição, reagendamento (`scheduledSendTime`) e cancelamento (`cancelled`);
 * anexos `AttachmentRefOrValue` (Base64 e URL externa) no envio de e-mails;
 * registro e remoção de assinaturas de webhook (`/hub`) com eventos `Create`, `StateChange` e `Delete`;
@@ -402,13 +417,10 @@ Recursos implementados:
 * e-mail real via SMTP com suporte a anexos;
 * SMS enviado por HTTP ao gateway mock do MockServer, configurável por `APP_SMS_GATEWAY_URL`;
 * clientes de disparo isolados por interfaces (`EmailGatewayClient` e `SmsGatewayClient`);
-* transactional outbox, retries, DLT e webhooks.
+* transactional outbox, retries, DLT com persistência do motivo/horário da falha e webhooks.
 * testes de integração do `order-service` com PostgreSQL via Testcontainers.
 
 Não implementados ou não incluídos no ambiente atual:
 
-* provedores SMS externos além do gateway mock (ex.: Twilio);
 * autenticação e autorização (OAuth2 / JWT);
-* cancelamento automático de webhook por inatividade;
-* persistência do payload de falha do dispatcher;
 * suite ponta a ponta automatizada com todos os serviços e Kafka.

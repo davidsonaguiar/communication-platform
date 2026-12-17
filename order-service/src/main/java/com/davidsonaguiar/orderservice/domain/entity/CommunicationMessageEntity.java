@@ -12,6 +12,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -81,4 +82,21 @@ public class CommunicationMessageEntity {
 
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
+
+    @Column(name = "failure_reason", columnDefinition = "TEXT")
+    private String failureReason;
+
+    @Column(name = "failed_at")
+    private OffsetDateTime failedAt;
+
+    @Column(name = "retry_count", nullable = false)
+    private int retryCount = 0;
+
+    public void prepareForRetry() {
+        this.state = CommunicationState.INITIAL;
+        this.failureReason = null;
+        this.failedAt = null;
+        this.retryCount++;
+        this.updatedAt = OffsetDateTime.now(ZoneOffset.UTC);
+    }
 }

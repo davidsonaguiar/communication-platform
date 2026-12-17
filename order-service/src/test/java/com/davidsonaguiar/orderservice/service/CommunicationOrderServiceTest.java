@@ -5,12 +5,16 @@ import com.davidsonaguiar.common.tmf681.dto.CommunicationMessageRequest;
 import com.davidsonaguiar.common.tmf681.dto.Receiver;
 import com.davidsonaguiar.common.tmf681.enums.CommunicationState;
 import com.davidsonaguiar.common.tmf681.enums.MessageType;
+import com.davidsonaguiar.orderservice.api.exception.ResourceNotFoundException;
 import com.davidsonaguiar.orderservice.domain.entity.CommunicationMessageEntity;
+import com.davidsonaguiar.orderservice.domain.entity.OutboxEventEntity;
+import com.davidsonaguiar.orderservice.domain.enums.OutboxStatus;
 import com.davidsonaguiar.orderservice.domain.repository.CommunicationMessageRepository;
 import com.davidsonaguiar.orderservice.domain.repository.OutboxEventRepository;
 import com.davidsonaguiar.orderservice.validation.ChannelValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -85,6 +89,60 @@ class CommunicationOrderServiceTest {
                 new CommunicationMessagePatchRequest(CommunicationState.CANCELLED, null, null)
         )).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("atual");
+    }
+
+    @Test
+    void shouldPrepareFailedMessageForManualRetryAndEnqueueDispatchCommand() {
+        UUID messageId = UUID.randomUUID();
+        CommunicationMessageEntity message = entity(messageId, CommunicationState.FAILED);
+        message.setFailureReason("Gateway unavailable");
+        message.setFailedAt(OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1));
+        message.setRetryCount(2);
+        when(messageRepository.findById(messageId)).thenReturn(Optional.of(message));
+
+        var response = service.retryFailedMessage(messageId);
+
+        assertThat(response.state()).isEqualTo(CommunicationState.INITIAL);
+        assertThat(response.failureReason()).isNull();
+        assertThat(response.failedAt()).isNull();
+        assertThat(response.retryCount()).isEqualTo(3);
+        assertThat(message.getUpdatedAt()).isAfter(message.getCreatedAt());
+        verify(messageRepository).save(message);
+
+        ArgumentCaptor<OutboxEventEntity> eventCaptor = ArgumentCaptor.forClass(OutboxEventEntity.class);
+        verify(outboxRepository).save(eventCaptor.capture());
+        OutboxEventEntity event = eventCaptor.getValue();
+        assertThat(event.getAggregateId()).isEqualTo(messageId);
+        assertThat(event.getEventType()).isEqualTo("CommunicationDispatchCommand");
+        assertThat(event.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(event.getPayload().communicationMessageId()).isEqualTo(messageId);
+    }
+
+    @Test
+    void shouldRejectManualRetryWhenMessageIsNotFailed() {
+        UUID messageId = UUID.randomUUID();
+        when(messageRepository.findById(messageId))
+                .thenReturn(Optional.of(entity(messageId, CommunicationState.INITIAL)));
+
+        assertThatThrownBy(() -> service.retryFailedMessage(messageId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("failed");
+
+        verify(messageRepository, never()).save(any(CommunicationMessageEntity.class));
+        verify(outboxRepository, never()).save(any(OutboxEventEntity.class));
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenRetryingUnknownMessage() {
+        UUID messageId = UUID.randomUUID();
+        when(messageRepository.findById(messageId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.retryFailedMessage(messageId))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining(messageId.toString());
+
+        verify(messageRepository, never()).save(any(CommunicationMessageEntity.class));
+        verify(outboxRepository, never()).save(any(OutboxEventEntity.class));
     }
 
     private CommunicationMessageEntity entity(UUID id, CommunicationState state) {

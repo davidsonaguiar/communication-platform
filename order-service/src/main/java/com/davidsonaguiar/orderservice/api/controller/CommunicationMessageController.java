@@ -45,6 +45,18 @@ public class CommunicationMessageController {
     }
 
     @Operation(
+            summary = "Reprocessar mensagem com falha",
+            description = "Reativa uma mensagem em estado 'failed', limpa failureReason/failedAt, incrementa retryCount e enfileira um novo comando de despacho no outbox."
+    )
+    @PostMapping("/{id}/retry")
+    public ResponseEntity<CommunicationMessageResponse> retryCommunicationMessage(
+            @PathVariable UUID id) {
+
+        CommunicationMessageResponse response = orderService.retryFailedMessage(id);
+        return ResponseEntity.accepted().body(response);
+    }
+
+    @Operation(
             summary = "Listar mensagens com paginação e filtros TMF681",
             description = "Suporta filtros por state, messageType e priority, seleção de campos (?fields=id,state,sendTime) e retorna X-Total-Count e X-Result-Count."
     )

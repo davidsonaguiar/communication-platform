@@ -25,6 +25,9 @@ public record CommunicationMessageResponse(
         List<Receiver> receiver,
         List<Characteristic> characteristic,
         List<AttachmentRefOrValue> attachment,
+        String failureReason,
+        OffsetDateTime failedAt,
+        Integer retryCount,
         @JsonProperty("@type")
         String atType
 ) {}

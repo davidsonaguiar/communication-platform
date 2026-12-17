@@ -32,6 +32,7 @@ class CommunicationFailureHandlerTest {
         message.setId(messageId);
         message.setState(CommunicationState.IN_PROGRESS);
         message.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        message.setRetryCount(2);
         CommunicationDispatchEvent event = new CommunicationDispatchEvent(
                 UUID.randomUUID(),
                 "CommunicationDispatchCommand",
@@ -47,14 +48,16 @@ class CommunicationFailureHandlerTest {
         );
         when(repository.findById(messageId)).thenReturn(Optional.of(message));
 
-        handler.markAsFailedAndNotify(event);
+        handler.markAsFailedAndNotify(event, "Simulated failure for testing");
 
         assertThat(message.getState()).isEqualTo(CommunicationState.FAILED);
         assertThat(message.getUpdatedAt()).isNotNull();
+        assertThat(message.getRetryCount()).isEqualTo(2);
         verify(repository).save(message);
         ArgumentCaptor<com.davidsonaguiar.common.tmf681.dto.CommunicationMessageResponse> responseCaptor =
                 ArgumentCaptor.forClass(com.davidsonaguiar.common.tmf681.dto.CommunicationMessageResponse.class);
         verify(webhookService).notifyStateChange(responseCaptor.capture());
         assertThat(responseCaptor.getValue().state()).isEqualTo(CommunicationState.FAILED);
+        assertThat(responseCaptor.getValue().retryCount()).isEqualTo(2);
     }
 }

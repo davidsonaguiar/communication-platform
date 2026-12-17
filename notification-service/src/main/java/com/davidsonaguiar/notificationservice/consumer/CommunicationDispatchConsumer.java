@@ -115,7 +115,7 @@ public class CommunicationDispatchConsumer {
         log.error("[DLT] Mensagem esgotou todas as tentativas | tópico={} | communicationMessageId={} | erro={}",
                 dltTopic, event.communicationMessageId(), errorMessage);
 
-        failureHandler.markAsFailedAndNotify(event);
+        failureHandler.markAsFailedAndNotify(event, errorMessage);
     }
 
     private CommunicationMessageResponse toResponseFromEvent(CommunicationDispatchEvent event) {
@@ -138,6 +138,9 @@ public class CommunicationDispatchConsumer {
                 event.receivers(),
                 event.characteristics(),
                 event.attachments(),
+                null,
+                null,
+                null,
                 "CommunicationMessage"
         );
     }
@@ -161,6 +164,9 @@ public class CommunicationDispatchConsumer {
                 event.receivers(),
                 event.characteristics(),
                 event.attachments(),
+                entity.getFailureReason(),
+                entity.getFailedAt(),
+                entity.getRetryCount(),
                 "CommunicationMessage"
         );
     }

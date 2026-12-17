@@ -79,7 +79,6 @@ public class CommunicationOrderService {
 
         messageRepository.save(messageEntity);
 
-        // 1. Evento imediato de criação no ciclo de vida TMF681 (/hub)
         UUID createEventId = UUID.randomUUID();
         CommunicationDispatchEvent createEvent = buildEvent(
                 createEventId, "CommunicationMessageCreateEvent", messageEntity, now
@@ -96,7 +95,6 @@ public class CommunicationOrderService {
                 .createdAt(now)
                 .build());
 
-        // 2. Comando de despacho real (imediato ou agendado em effectiveSendTime)
         UUID dispatchEventId = UUID.randomUUID();
         CommunicationDispatchEvent dispatchCommand = buildEvent(
                 dispatchEventId, "CommunicationDispatchCommand", messageEntity, now
@@ -258,6 +256,42 @@ public class CommunicationOrderService {
                 .map(this::toResponse);
     }
 
+    @Transactional
+    public CommunicationMessageResponse retryFailedMessage(UUID id) {
+        CommunicationMessageEntity entity = messageRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "CommunicationMessage não encontrado para o id: " + id));
+
+        if (entity.getState() != CommunicationState.FAILED) {
+            throw new IllegalStateException(
+                    "Apenas mensagens em estado 'failed' podem ser reprocessadas. Estado atual: "
+                            + entity.getState().getValue());
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        entity.prepareForRetry();
+        messageRepository.save(entity);
+
+        UUID dispatchEventId = UUID.randomUUID();
+        CommunicationDispatchEvent dispatchCommand = buildEvent(
+                dispatchEventId, "CommunicationDispatchCommand", entity, now
+        );
+        outboxRepository.save(OutboxEventEntity.builder()
+                .id(dispatchEventId)
+                .aggregateType("CommunicationMessage")
+                .aggregateId(entity.getId())
+                .eventType("CommunicationDispatchCommand")
+                .payload(dispatchCommand)
+                .status(OutboxStatus.PENDING)
+                .availableAt(now)
+                .retryCount(0)
+                .createdAt(now)
+                .build());
+
+        return toResponse(entity);
+    }
+
     private CommunicationDispatchEvent buildEvent(
             UUID eventId,
             String eventType,
@@ -294,6 +328,9 @@ public class CommunicationOrderService {
                 entity.getReceivers(),
                 entity.getCharacteristics(),
                 entity.getAttachments(),
+                entity.getFailureReason(),
+                entity.getFailedAt(),
+                entity.getRetryCount(),
                 entity.getAtType()
         );
     }
