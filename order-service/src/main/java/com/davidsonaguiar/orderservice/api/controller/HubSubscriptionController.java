@@ -3,6 +3,7 @@ package com.davidsonaguiar.orderservice.api.controller;
 import com.davidsonaguiar.common.tmf681.dto.EventSubscriptionRequest;
 import com.davidsonaguiar.common.tmf681.dto.EventSubscriptionResponse;
 import com.davidsonaguiar.orderservice.api.exception.ResourceNotFoundException;
+import com.davidsonaguiar.orderservice.api.validation.HubQueryValidator;
 import com.davidsonaguiar.orderservice.domain.entity.EventSubscriptionEntity;
 import com.davidsonaguiar.orderservice.domain.repository.EventSubscriptionRepository;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,11 +28,13 @@ public class HubSubscriptionController {
 
     @Operation(
             summary = "Registrar listener de eventos TMF681",
-            description = "Permite registrar um listener de webhook para receber eventos de criação, alteração de estado e exclusão de mensagens. O campo 'query' permite filtrar os eventos recebidos, por exemplo: 'state=failed' ou 'messageType=SMS'."
+            description = "Permite registrar um listener de webhook para receber eventos de criação, alteração de estado e exclusão de mensagens. O campo 'query' permite filtrar por 'state' (ex.: 'state=failed' ou 'state=completed') e/ou 'eventType' (ex.: 'eventType=CommunicationMessageDeleteEvent')."
     )
     @PostMapping
     public ResponseEntity<EventSubscriptionResponse> registerListener(
             @Valid @RequestBody EventSubscriptionRequest request) {
+
+        HubQueryValidator.validate(request.query());
 
         UUID id = UUID.randomUUID();
         EventSubscriptionEntity entity = EventSubscriptionEntity.builder()

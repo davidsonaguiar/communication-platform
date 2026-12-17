@@ -1,6 +1,7 @@
 package com.davidsonaguiar.orderservice;
 
 import com.davidsonaguiar.orderservice.domain.enums.OutboxStatus;
+import com.davidsonaguiar.orderservice.domain.repository.EventSubscriptionRepository;
 import com.davidsonaguiar.orderservice.domain.repository.OutboxEventRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +49,9 @@ class CommunicationMessageIntegrationTest {
 
     @Autowired
     private OutboxEventRepository outboxRepository;
+
+    @Autowired
+    private EventSubscriptionRepository subscriptionRepository;
 
     @Test
     void shouldCreateMessageWithIdempotencyAndPersistOutboxEvents() throws Exception {
@@ -190,5 +194,23 @@ class CommunicationMessageIntegrationTest {
 
         mockMvc.perform(delete("/tmf-api/communicationManagement/v4/hub/" + subscriptionId))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void shouldRejectInvalidHubSubscriptionQuery() throws Exception {
+        long subscriptionsBefore = subscriptionRepository.count();
+
+        mockMvc.perform(post("/tmf-api/communicationManagement/v4/hub")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "callback": "http://callback.example.com/events",
+                                  "query": "state=queued"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.reason").value("Invalid TMF681 Payload"));
+
+        assertThat(subscriptionRepository.count()).isEqualTo(subscriptionsBefore);
     }
 }
