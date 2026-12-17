@@ -22,6 +22,7 @@ O projeto separa a API e a escrita no banco do processamento assíncrono com Kaf
 | Maven Wrapper | Build multi-módulo |
 | PostgreSQL 17 | Persistência e transactional outbox |
 | Apache Kafka 3.9 | Transporte assíncrono dos eventos |
+| Testcontainers | PostgreSQL isolado nos testes de integração |
 | Flyway | Migrações do banco |
 | Docker Compose | Ambiente local completo |
 | Mailpit | Servidor SMTP e caixa de entrada local |
@@ -344,7 +345,25 @@ mvnw.cmd clean package
 
 ```
 
-Os testes atuais verificam o contexto de inicialização dos módulos. O projeto ainda não possui Testcontainers nem suite ponta a ponta automatizada.
+O teste `CommunicationMessageIntegrationTest`, no módulo `order-service`, usa PostgreSQL 17 em um container Testcontainers e cobre:
+
+* criação de comunicação com idempotência e gravação de dois eventos `PENDING` no outbox;
+* agendamento/cancelamento, exclusão apenas após o encerramento e retorno `404` após a remoção;
+* seleção parcial de campos e headers de paginação `X-Total-Count` e `X-Result-Count`.
+
+Os testes exigem Docker disponível e em execução. Para executar apenas os testes de integração do `order-service`:
+
+```bash
+./mvnw -pl order-service -am test
+```
+
+No Windows:
+
+```bat
+mvnw.cmd -pl order-service -am test
+```
+
+Os demais testes verificam o carregamento do contexto Spring dos respectivos módulos. O projeto ainda não possui uma suite ponta a ponta automatizada com todos os serviços, Kafka e dispatchers.
 
 ## Configuração local
 
@@ -374,6 +393,7 @@ Recursos implementados:
 * SMS enviado por HTTP ao gateway mock do MockServer, configurável por `APP_SMS_GATEWAY_URL`;
 * clientes de disparo isolados por interfaces (`EmailGatewayClient` e `SmsGatewayClient`);
 * transactional outbox, retries, DLT e webhooks.
+* testes de integração do `order-service` com PostgreSQL via Testcontainers.
 
 Não implementados ou não incluídos no ambiente atual:
 
@@ -381,4 +401,4 @@ Não implementados ou não incluídos no ambiente atual:
 * autenticação e autorização (OAuth2 / JWT);
 * cancelamento automático de webhook por inatividade;
 * persistência do payload de falha do dispatcher;
-* testes de integração com PostgreSQL e Kafka via Testcontainers.
+* suite ponta a ponta automatizada com todos os serviços e Kafka.
