@@ -54,3 +54,6 @@ app:
     provider: ${APP_SMS_PROVIDER:mock}
     gateway-url: ${APP_SMS_GATEWAY_URL:http://localhost:1080}
     sender-id: ${APP_SMS_SENDER_ID:TMF681}
+
+  webhook:
+    max-consecutive-failures: ${APP_WEBHOOK_MAX_FAILURES:5}
